@@ -59,6 +59,8 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
         .read(uiPrefsProvider.notifier)
         .set(UiPrefs.todoSortModeKey, mode.name);
     ref.invalidateSelf();
+    // 偏好变化会使当前依赖失效，等列表重建后再执行队列中的下一次编辑。
+    await future;
   }
 
   /// 只写入序号变化的条目。正常相邻移动只需更新两个文件。
