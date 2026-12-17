@@ -5,6 +5,7 @@ import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
 import '../storage/app_paths.dart';
+import '../storage/atomic_file.dart';
 
 /// 备份选项：用于减小备份体积。
 class BackupOptions {
@@ -28,7 +29,7 @@ class BackupOptions {
 /// **内存策略**：数据里可能有很大的附件（实测有单段 500 MB 以上的录音），
 /// 因此导出与恢复都采用**流式**读写，而不是把整个文件 / 整个 zip 读进内存：
 /// 导出用 `ZipFileEncoder.addFile`（内部走 `InputFileStream`），
-/// 恢复用 `ArchiveFile.writeContent` 直接写文件流。
+/// 恢复按块读取压缩数据并校验解压结果。
 class BackupService {
   BackupService._();
 
@@ -38,7 +39,7 @@ class BackupService {
   /// 那会**误伤用户自己的附件** —— 只要有人的文件名正好以 `.tmp` 结尾，
   /// 它就会被静默排除在备份之外（数据丢了都不知道）。
   static bool isBackupTempArtifact(String path) {
-    final name = p.basename(path);
+    final name = p.posix.basename(path.replaceAll('\\', '/'));
     // 原子写入产物：<真实文件名>.tmp（如 xxx.json.tmp / media.jpg.tmp）
     if (name.endsWith('.tmp')) {
       final base = name.substring(0, name.length - 4);
@@ -52,7 +53,7 @@ class BackupService {
   ///
   /// 拿不到就返回 null（视为「无法判断时间」，一律保留）。
   static DateTime? mediaDateFromName(String path) {
-    final name = p.basenameWithoutExtension(path);
+    final name = p.posix.basenameWithoutExtension(path.replaceAll('\\', '/'));
     final us = name.indexOf('_');
     final head = us > 0 ? name.substring(0, us) : name;
     final ms = int.tryParse(head);
@@ -149,33 +150,66 @@ class BackupService {
   /// 是否为附件文件（位于某条目目录的 media/ 下）
   static bool _isMediaPath(String rel) => rel.contains('/media/');
 
-  /// 从备份 zip 恢复数据（覆盖现有）。
-  ///
-  /// 逐条目解压落盘：每个文件都先写 `.tmp` 再改名，保证恢复过程中
-  /// 单个文件不会出现「写一半」的状态（与 [JsonStore] 的原子写入一致）。
-  static Future<void> restoreFromZip(String zipPath) async {
-    final root = await AppPaths.dataRoot();
-    final bytes = File(zipPath).readAsBytesSync();
-    final archive = ZipDecoder().decodeBytes(bytes);
-    for (final file in archive) {
-      if (!file.isFile) continue;
-      final rel = file.name.replaceAll('\\', '/');
-      // 安全：拒绝绝对路径与向上穿越，避免 zip 逃出数据目录
-      if (rel.isEmpty || p.isAbsolute(rel) || p.split(rel).contains('..')) {
-        continue;
+  /// 每个文件单独校验后替换。若中途失败，已恢复的其他文件不会回滚。
+  static Future<void> restoreFromZip(String zipPath, {Directory? destination}) async {
+    final root = destination ?? await AppPaths.dataRoot();
+    final input = InputFileStream(zipPath);
+    try {
+      final archive = ZipDecoder().decodeBuffer(input);
+      for (final file in archive) {
+        if (!file.isFile || file.isSymbolicLink) continue;
+        final rel = file.name.replaceAll('\\', '/');
+        if (rel.isEmpty ||
+            rel.startsWith('/') ||
+            p.windows.rootPrefix(rel).isNotEmpty ||
+            rel.split('/').contains('..')) {
+          continue;
+        }
+        final out = File(p.join(root.path, rel));
+        await writeAtomic(out, (tmp) => _extract(file, tmp));
       }
-      final out = File(p.join(root.path, rel));
-      await out.parent.create(recursive: true);
-      final tmp = File('${out.path}.tmp');
-      // writeContent 直接将解压结果写入文件流，不把内容整体读入内存
-      final output = OutputFileStream(tmp.path);
-      try {
-        file.writeContent(output);
-      } finally {
-        await output.close();
+    } finally {
+      await input.close();
+    }
+  }
+
+  /// archive 3.x 的 writeContent 会展开整个附件。按块解压常见的
+  /// DEFLATE / STORE 文件，边写边核对长度和 CRC，损坏时保留原文件。
+  static Future<void> _extract(ArchiveFile file, File tmp) async {
+    final raw = file.rawContent;
+    if (raw == null) throw const FormatException('备份缺少文件内容');
+    Stream<List<int>> chunks() async* {
+      while (!raw.isEOS) {
+        yield raw.readBytes(64 * 1024).toUint8List();
       }
-      if (await out.exists()) await out.delete();
-      await tmp.rename(out.path);
+    }
+
+    final Stream<List<int>> data;
+    if (file.compressionType == ArchiveFile.DEFLATE) {
+      data = chunks().transform(ZLibDecoder(raw: true));
+    } else if (file.compressionType == ArchiveFile.STORE) {
+      data = chunks();
+    } else {
+      // 兼容由其他 ZIP 工具生成、archive 能解码的压缩方法。
+      data = Stream.value(file.content as List<int>);
+    }
+
+    var crc = 0;
+    var size = 0;
+    final output = await tmp.open(mode: FileMode.write);
+    try {
+      await for (final bytes in data) {
+        size += bytes.length;
+        if (size > file.size) throw const FormatException('备份文件长度异常');
+        crc = getCrc32(bytes, crc);
+        await output.writeFrom(bytes);
+      }
+      if (size != file.size || crc != file.crc32) {
+        throw FormatException('备份文件校验失败：${file.name}');
+      }
+      await output.flush();
+    } finally {
+      await output.close();
     }
   }
 

@@ -14,12 +14,7 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
   @override
   Future<List<DiaryEntry>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <DiaryEntry>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(DiaryEntry.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, DiaryEntry.fromJson).toList();
     // 排序：置顶优先，再按创建时间倒序
     list.sort((a, b) {
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -106,12 +101,7 @@ class DiaryTemplateListNotifier extends AsyncNotifier<List<DiaryTemplate>> {
   @override
   Future<List<DiaryTemplate>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <DiaryTemplate>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(DiaryTemplate.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, DiaryTemplate.fromJson).toList();
     list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return list;
   }

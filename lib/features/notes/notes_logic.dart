@@ -88,22 +88,19 @@ class NoteTopicStats {
     this.wordCount = 0,
   });
 
-  factory NoteTopicStats.of(Iterable<NoteEntry> entries) {
-    var count = 0;
-    DateTime? first;
-    DateTime? last;
-    var words = 0;
-    for (final e in entries) {
-      count++;
-      words += e.plainText.replaceAll(RegExp(r'\s'), '').length;
-      if (first == null || e.occurredAt.isBefore(first)) first = e.occurredAt;
-      if (last == null || e.occurredAt.isAfter(last)) last = e.occurredAt;
-    }
+  factory NoteTopicStats.of(Iterable<NoteEntry> entries) =>
+      entries.fold(const NoteTopicStats(), (stats, entry) => stats.add(entry));
+
+  static final _whitespace = RegExp(r'\s');
+
+  /// 流式汇总，每次只保留统计结果，不持有笔记正文或附件。
+  NoteTopicStats add(NoteEntry entry) {
+    final time = entry.occurredAt;
     return NoteTopicStats(
-      count: count,
-      firstAt: first,
-      lastAt: last,
-      wordCount: words,
+      count: count + 1,
+      firstAt: firstAt == null || time.isBefore(firstAt!) ? time : firstAt,
+      lastAt: lastAt == null || time.isAfter(lastAt!) ? time : lastAt,
+      wordCount: wordCount + entry.plainText.replaceAll(_whitespace, '').length,
     );
   }
 

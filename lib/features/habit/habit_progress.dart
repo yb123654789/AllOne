@@ -226,6 +226,14 @@ class HabitProgress {
     return count;
   }
 
+  /// 按周一对齐，包含创建当周和本周。用 UTC 日历日期避免夏令时影响天数。
+  static int heatMapWeeks(DateTime created, DateTime today) {
+    DateTime monday(DateTime date) =>
+        DateTime.utc(date.year, date.month, date.day - date.weekday + 1);
+    final days = monday(today).difference(monday(created)).inDays;
+    return (days ~/ 7 + 1).clamp(1, 53);
+  }
+
   /// 生成热力图数据（卡片内嵌小图与详情页大图共用）。
   ///
   /// [weeks] 列数（含本周），从「本周的周一」往前推。

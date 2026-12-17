@@ -34,12 +34,7 @@ class NoteGroupListNotifier extends AsyncNotifier<List<NoteGroup>> {
   @override
   Future<List<NoteGroup>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(kNoteGroupsDir);
-    final list = <NoteGroup>[];
-    for (final f in files) {
-      final json = await store.read('$kNoteGroupsDir/$f');
-      if (json != null) list.add(NoteGroup.fromJson(json));
-    }
+    final list = await store.scanObjects(kNoteGroupsDir, NoteGroup.fromJson).toList();
     // 手工排序号优先，其次名称（保持稳定，不随更新时间跳动）
     list.sort((a, b) {
       final c = a.order.compareTo(b.order);
@@ -84,12 +79,7 @@ class NoteTopicListNotifier extends AsyncNotifier<List<NoteTopic>> {
   @override
   Future<List<NoteTopic>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(kNoteTopicsDir);
-    final list = <NoteTopic>[];
-    for (final f in files) {
-      final json = await store.read('$kNoteTopicsDir/$f');
-      if (json != null) list.add(NoteTopic.fromJson(json));
-    }
+    final list = await store.scanObjects(kNoteTopicsDir, NoteTopic.fromJson).toList();
     return sortTopics(list);
   }
 
@@ -171,15 +161,11 @@ class NoteEntryListNotifier extends FamilyAsyncNotifier<List<NoteEntry>, String>
   Future<List<NoteEntry>> build(String topicId) async {
     final store = await ref.watch(jsonStoreProvider.future);
     final dir = noteEntriesDir(topicId);
-    final files = await store.listFiles(dir);
-    final list = <NoteEntry>[];
-    for (final f in files) {
-      final json = await store.read('$dir/$f');
-      if (json == null) continue;
+    final list = await store.scanObjects(dir, (json) {
       final e = NoteEntry.fromJson(json);
-      // 容错：老数据 / 手改数据可能缺 topicId，按目录归属补齐
-      list.add(e.topicId == topicId ? e : e.copyWithTopic(topicId));
-    }
+      // 老数据可能缺 topicId，按目录归属补齐。
+      return e.topicId == topicId ? e : e.copyWithTopic(topicId);
+    }).toList();
     return sortEntriesDesc(list);
   }
 
@@ -194,7 +180,6 @@ class NoteEntryListNotifier extends FamilyAsyncNotifier<List<NoteEntry>, String>
     await ref.read(noteTopicListProvider.notifier).touch(_topicId);
     ref.invalidateSelf();
     ref.invalidate(noteTopicStatsProvider(_topicId));
-    ref.invalidate(noteTopicListProvider);
   }
 
   /// 删除一条记录（连同它的附件目录，避免留下孤立附件）
@@ -236,13 +221,9 @@ final noteTopicStatsProvider = FutureProvider.family<NoteTopicStats, String>((
 ) async {
   final store = await ref.watch(jsonStoreProvider.future);
   final dir = noteEntriesDir(topicId);
-  final files = await store.listFiles(dir);
-  final entries = <NoteEntry>[];
-  for (final f in files) {
-    final json = await store.read('$dir/$f');
-    if (json != null) entries.add(NoteEntry.fromJson(json));
-  }
-  return NoteTopicStats.of(entries);
+  return store
+      .scanObjects(dir, NoteEntry.fromJson)
+      .fold<NoteTopicStats>(const NoteTopicStats(), (stats, e) => stats.add(e));
 });
 
 // ————————————————————————————————————————————————————————————

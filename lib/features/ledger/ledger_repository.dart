@@ -10,12 +10,7 @@ class AccountListNotifier extends AsyncNotifier<List<LedgerAccount>> {
   @override
   Future<List<LedgerAccount>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <LedgerAccount>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(LedgerAccount.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, LedgerAccount.fromJson).toList();
     return list;
   }
 

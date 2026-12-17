@@ -56,7 +56,9 @@ List<TodoItem> sortTodos(List<TodoItem> items, TodoSortMode mode) {
   final list = [...items];
   // 除手动模式外，都先把「未完成」抬到前面（状态稳定排序）
   int byStatus(TodoItem a, TodoItem b) {
-    if (a.status == b.status) return 0;
+    if ((a.status == TodoStatus.pending) == (b.status == TodoStatus.pending)) {
+      return 0;
+    }
     return a.status == TodoStatus.pending ? -1 : 1;
   }
 
@@ -179,7 +181,7 @@ class TodoItem {
   final List<TodoItem> children;
 
   /// 同级排序（**只有顶层条目需要**；子任务看 [children] 数组顺序）。
-  /// 越小越靠前；结构调整后由仓库重排为 `0..n-1`。旧数据没有该字段，默认 0。
+  /// 越小越靠前；结构调整后由仓库重排为 `1..n`。旧数据没有该字段，默认 0。
   final int order;
 
   final DateTime createdAt;

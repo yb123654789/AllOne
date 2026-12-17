@@ -11,12 +11,7 @@ class TermListNotifier extends AsyncNotifier<List<Term>> {
   @override
   Future<List<Term>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <Term>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(Term.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, Term.fromJson).toList();
     list.sort((a, b) => b.start.compareTo(a.start));
     return list;
   }
@@ -79,12 +74,7 @@ class CourseListNotifier extends AsyncNotifier<List<Course>> {
   @override
   Future<List<Course>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <Course>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(Course.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, Course.fromJson).toList();
     // 按第一个时段的「周几 + 起始节次」排序（多时段课程取最早的那个时段）
     list.sort((a, b) {
       final sa = a.sessions.isEmpty ? null : a.sessions.first;

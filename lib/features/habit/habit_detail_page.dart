@@ -27,20 +27,6 @@ class _HabitDetailPageState extends ConsumerState<HabitDetailPage> {
   /// 热力图里选中的日期（多选，批量修改用）
   final Set<String> _selected = {};
 
-  static const _weeksInYear = 53;
-
-  /// 热力图实际铺多少周：**从习惯创建那一周算起**（最多一年）。
-  ///
-  /// 之前固定铺满 53 周：习惯刚建几周时，左边几十周全是「习惯还不存在」的
-  /// 灰格子，手机一屏几乎看不到一个彩色格 —— 观感就是「热力图没有颜色」。
-  int _weeksFor(Habit h) {
-    final c = DateTime(h.createdAt.year, h.createdAt.month, h.createdAt.day);
-    final n = DateTime.now();
-    final days = DateTime(n.year, n.month, n.day).difference(c).inDays;
-    if (days < 0) return 1;
-    return ((days ~/ 7) + 1).clamp(1, _weeksInYear);
-  }
-
   @override
   Widget build(BuildContext context) {
     final habits = ref.watch(habitListProvider).valueOrNull;
@@ -62,11 +48,12 @@ class _HabitDetailPageState extends ConsumerState<HabitDetailPage> {
     }
     final h = habit;
     final cm = checkins[h.id] ?? const CheckinMap();
-    final today = AppTime.dateOnly(DateTime.now());
-    final weeks = _weeksFor(h);
+    final now = DateTime.now();
+    final today = AppTime.dateOnly(now);
+    final weeks = HabitProgress.heatMapWeeks(h.createdAt, now);
     // 近一年（含今天）
     final start = AppTime.dateOnly(
-      DateTime.now().subtract(const Duration(days: 364)),
+      now.subtract(const Duration(days: 364)),
     );
     final stats = HabitProgress.summarize(
       h,

@@ -11,12 +11,7 @@ class HabitListNotifier extends AsyncNotifier<List<Habit>> {
   @override
   Future<List<Habit>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <Habit>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(Habit.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, Habit.fromJson).toList();
     list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return list;
   }

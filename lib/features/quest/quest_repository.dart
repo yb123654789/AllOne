@@ -29,12 +29,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
 
   Future<List<Quest>> _allFromDisk() async {
     final store = await ref.read(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <Quest>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(Quest.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, Quest.fromJson).toList();
     return list;
   }
 

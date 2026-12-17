@@ -7,12 +7,19 @@ import 'todo_models.dart';
 
 /// 待办列表 Notifier（树形：每条目一个文件，子任务内嵌于父 JSON）。
 ///
-/// ⚠️ **所有写操作都从磁盘读最新值再改**（`_allFromDisk`）。
-/// 原因：写完之后会 `invalidateSelf()`，而 rebuild 完成前 `state` 仍是旧快照
-/// —— 连续操作（连点两下）会互相覆盖；数据没加载完时更糟：
-/// [_persist] 会**删掉不在列表里的文件**，拿空列表去写就会把待办全删光。
+/// 按调用顺序完成整个「读 → 改 → 写」，避免连续操作使用同一份旧数据。
+/// 只写入发生变化的顶层文件，未读出的文件不能当作已删除条目。
 class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
   static const _dir = 'todo/items';
+
+  Future<void> _pending = Future.value();
+
+  Future<T> _edit<T>(Future<T> Function(List<TodoItem>) change) {
+    final result = _pending.then((_) async => change(await _allFromDisk()));
+    // 单次失败交给调用方处理，不能阻断队列中的后续操作。
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   @override
   Future<List<TodoItem>> build() async {
@@ -31,102 +38,67 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
   /// 从磁盘读全部顶层待办
   Future<List<TodoItem>> _allFromDisk() async {
     final store = await ref.read(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <TodoItem>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(TodoItem.fromJson(json));
-    }
-    return list;
+    return store.scanObjects(_dir, TodoItem.fromJson).toList();
   }
 
   // ── 排序 ────────────────────────────────────────────────────────────────
 
   /// 切换排序方式。切到「手动」时，若 order 还没初始化，
   /// 先把**当前显示顺序**固化下来 —— 这样切过去顺序不会突变，再从那里微调。
-  Future<void> setSortMode(TodoSortMode mode) async {
-    // 顺序很重要：**先按「旧的排序方式」把当前顺序固化，再写偏好**。
-    // 反过来的话，_freezeCurrentOrder 会读到新的（手动）模式，
-    // 而这时 order 还全是 0，就会退化成按创建时间排 —— 用户看到的顺序会突变。
-    if (mode == TodoSortMode.manual) {
-      await _freezeCurrentOrder();
+  Future<void> setSortMode(TodoSortMode mode) => _edit((tree) async {
+    if (mode == TodoSortMode.manual &&
+        tree.length > 1 &&
+        tree.every((t) => t.order == 0)) {
+      await _saveOrder(sortTodos(tree, await _mode()));
     }
+    await _setMode(mode);
+  });
+
+  Future<void> _setMode(TodoSortMode mode) async {
     await ref
         .read(uiPrefsProvider.notifier)
         .set(UiPrefs.todoSortModeKey, mode.name);
     ref.invalidateSelf();
   }
 
-  /// order 是否还没初始化（旧数据 / 从没手动排过：所有顶层都是 0）
-  bool _orderUninitialized(List<TodoItem> tree) =>
-      tree.length > 1 && tree.every((t) => t.order == 0);
+  /// 只写入序号变化的条目。正常相邻移动只需更新两个文件。
+  Future<void> _saveOrder(List<TodoItem> ordered) => _persist([
+    for (var i = 0; i < ordered.length; i++)
+      if (ordered[i].order != i + 1) ordered[i].copyWith(order: i + 1),
+  ]);
 
-  /// 把当前显示顺序固化成 order（1..n）
-  Future<void> _freezeCurrentOrder() async {
-    final tree = await _allFromDisk();
-    if (!_orderUninitialized(tree)) return;
-    final mode = await _mode();
-    final ordered = sortTodos(tree, mode);
-    final orderById = <String, int>{
-      for (var i = 0; i < ordered.length; i++) ordered[i].id: i + 1,
-    };
-    await _persist([
-      for (final t in tree) t.copyWith(order: orderById[t.id] ?? t.order),
-    ]);
-  }
-
-  /// 上移 / 下移（[delta] = -1 / +1）。
-  ///
-  /// - **顶层**条目：改 order（会自动重排为 1..n）；
-  /// - **子任务**：重排父节点的 `children` 数组；
-  /// - 当前不是「手动」排序时：先切到手动并固化当前顺序，再移动
-  ///   （顺序不会突变，用户点一下就是想要的结果）。
-  Future<void> moveItem(String id, int delta) async {
-    final tree = await _allFromDisk();
-
-    // ① 顶层
+  /// 顶层按当前显示顺序交换后切到手动排序，子任务仅改变父节点的数组。
+  Future<void> moveItem(String id, int delta) => _edit((tree) async {
     if (tree.any((t) => t.id == id)) {
-      if (await _mode() != TodoSortMode.manual) {
-        // 同上：先按旧模式固化当前顺序，再切到手动，最后重试移动
-        await _freezeCurrentOrder();
-        await ref
-            .read(uiPrefsProvider.notifier)
-            .set(UiPrefs.todoSortModeKey, TodoSortMode.manual.name);
-        return moveItem(id, delta);
-      }
-      final ordered = sortTodos(tree, TodoSortMode.manual);
+      final mode = await _mode();
+      final ordered = sortTodos(tree, mode);
       final i = ordered.indexWhere((t) => t.id == id);
       final j = i + delta;
-      if (i < 0 || j < 0 || j >= ordered.length) return; // 到边界：静默
-      final ids = ordered.map((t) => t.id).toList();
-      final tmp = ids[i];
-      ids[i] = ids[j];
-      ids[j] = tmp;
-      final orderById = <String, int>{
-        for (var k = 0; k < ids.length; k++) ids[k]: k + 1,
-      };
-      await _persist([
-        for (final t in tree) t.copyWith(order: orderById[t.id] ?? t.order),
-      ]);
+      if (j >= 0 && j < ordered.length) {
+        final tmp = ordered[i];
+        ordered[i] = ordered[j];
+        ordered[j] = tmp;
+      } else if (mode == TodoSortMode.manual) {
+        return;
+      }
+      await _saveOrder(ordered);
+      if (mode != TodoSortMode.manual) await _setMode(TodoSortMode.manual);
       return;
     }
 
-    // ② 子任务：重排父节点的 children
     final parentId = _findParentId(tree, id);
     if (parentId == null) return;
-    await _persist(
-      _mapTree(tree, parentId, (parent) {
-        final kids = [...parent.children];
-        final i = kids.indexWhere((c) => c.id == id);
-        final j = i + delta;
-        if (i < 0 || j < 0 || j >= kids.length) return parent;
-        final tmp = kids[i];
-        kids[i] = kids[j];
-        kids[j] = tmp;
-        return parent.copyWith(children: kids, updatedAt: DateTime.now());
-      }),
-    );
-  }
+    await _update(tree, parentId, (parent) {
+      final kids = [...parent.children];
+      final i = kids.indexWhere((c) => c.id == id);
+      final j = i + delta;
+      if (i < 0 || j < 0 || j >= kids.length) return parent;
+      final tmp = kids[i];
+      kids[i] = kids[j];
+      kids[j] = tmp;
+      return parent.copyWith(children: kids, updatedAt: DateTime.now());
+    });
+  });
 
   /// 新建条目在手动顺序里的插入位置。
   ///
@@ -162,112 +134,111 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
   ///
   /// 新建时的落位：**手动排序**下按截止时间插到合适位置（没有截止时间排最后）；
   /// 其它排序方式下顺序由排序规则决定，这里只保证 order 单调递增。
-  Future<void> saveItem(TodoItem item) async {
-    final tree = await _allFromDisk();
-    final exists = _findInTree(tree, item.id);
-    if (exists != null) {
-      await _persist(_mapTree(tree, item.id, (_) => item));
-      return;
-    }
-    final mode = await _mode();
-    final order = mode == TodoSortMode.manual
+  Future<void> saveItem(TodoItem item) => _edit((tree) async {
+    // 编辑页面不负责排序，沿用磁盘上的序号。
+    final updated = await _update(
+      tree,
+      item.id,
+      (old) => item.copyWith(order: old.order),
+    );
+    if (updated) return;
+    final order = await _mode() == TodoSortMode.manual
         ? _insertOrderFor(tree, item)
         : _nextOrder(tree);
-    // 给插入点及其后的条目腾位
-    final shifted = [
+    await _persist([
       for (final t in tree)
-        t.copyWith(order: t.order >= order ? t.order + 1 : t.order),
-    ];
-    await _persist([...shifted, item.copyWith(order: order)]);
-  }
+        if (t.order >= order) t.copyWith(order: t.order + 1),
+      item.copyWith(order: order),
+    ]);
+  });
 
-  /// 删除任意节点（顶层或子任务）；删除顶层时同时移除其文件。
-  ///
-  /// 注意：只删除**顶层文件**。子任务内嵌在父 JSON 的 `children` 中，
-  /// 随父文件一起消失；而附件存放在 `todo/items/<顶层id>/media/`，
-  /// 因此删除顶层条目时必须连同该附件目录一起清理，
-  /// 否则会留下永远无法访问的孤立附件。
-  Future<void> deleteItem(String id) async {
-    final tree = await _allFromDisk();
-    final newTree = _removeTree(tree, id);
-    final kept = newTree.map((e) => e.id).toSet();
-    final removed = tree
-        .where((e) => !kept.contains(e.id))
-        .map((e) => e.id)
-        .toList();
-    await _persist(newTree, removedIds: removed);
-  }
+  /// 顶层条目才有独立文件和附件目录，子任务只需更新父节点。
+  Future<void> deleteItem(String id) => _edit((tree) async {
+    if (tree.any((t) => t.id == id)) {
+      await _persist([], removedIds: [id]);
+      return;
+    }
+    final parentId = _findParentId(tree, id);
+    if (parentId == null) return;
+    await _update(
+      tree,
+      parentId,
+      (parent) => parent.copyWith(
+        children: parent.children.where((c) => c.id != id).toList(),
+      ),
+    );
+  });
 
-  /// 设置任意节点状态（顶层 / 子任务递归定位）。
-  /// 若标记为完成（done），会向上自动传播：父节点的所有直接子任务均完成时，父节点自动完成。
-  Future<void> setStatus(String id, TodoStatus status) async {
-    final tree = await _allFromDisk();
-    var newTree = _mapTree(
+  Future<void> setStatus(String id, TodoStatus status) => _edit((tree) async {
+    await _update(
       tree,
       id,
       (e) => e.copyWith(status: status, updatedAt: DateTime.now()),
+      completeParents: status == TodoStatus.done,
     );
-    if (status == TodoStatus.done) {
-      newTree = _autoCompleteParents(newTree, id);
-    }
-    await _persist(newTree);
-  }
+  });
 
-  /// 把 id 节点（含整棵子树）移入回收站（archived）
-  Future<void> archiveItem(String id) async {
-    final tree = await _allFromDisk();
-    await _persist(
-      _mapTree(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.archived)),
-    );
-  }
+  Future<void> archiveItem(String id) => _edit((tree) async {
+    await _update(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.archived));
+  });
 
-  /// 把 id 节点（含整棵子树）从回收站恢复（pending）
-  Future<void> restoreItem(String id) async {
-    final tree = await _allFromDisk();
-    await _persist(
-      _mapTree(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.pending)),
-    );
-  }
+  Future<void> restoreItem(String id) => _edit((tree) async {
+    await _update(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.pending));
+  });
 
-  /// 给指定父节点添加子任务
-  Future<void> addChild(String parentId, TodoItem child) async {
-    final tree = await _allFromDisk();
-    await _persist(
-      _mapTree(
-        tree,
-        parentId,
-        (e) => e.copyWith(
-          children: [...e.children, child],
-          updatedAt: DateTime.now(),
-        ),
+  Future<void> addChild(String parentId, TodoItem child) => _edit((tree) async {
+    await _update(
+      tree,
+      parentId,
+      (e) => e.copyWith(
+        children: [...e.children, child],
+        updatedAt: DateTime.now(),
       ),
     );
-  }
+  });
 
-  /// 清理回收站：彻底删除「已完成 / 已归档」且最后更新早于 [before] 的顶层条目。
-  ///
-  /// [before] 为 null 表示清空整个回收站（不限时间）。
-  /// 返回被删除的条数。附件目录一并清理，避免留下孤立附件。
-  Future<int> purgeTrash({DateTime? before}) async {
-    final tree = await _allFromDisk();
+  /// 只删除明确选中的顶层条目和附件。读取失败的文件原样保留。
+  Future<int> purgeTrash({DateTime? before}) => _edit((tree) async {
     final victims = purgedItemIds(tree, before: before);
-    if (victims.isEmpty) return 0;
-    final victimSet = victims.toSet();
-    final kept = tree.where((e) => !victimSet.contains(e.id)).toList();
-    await _persist(kept, removedIds: victims);
+    await _persist([], removedIds: victims);
     return victims.length;
-  }
+  });
 
-  // —— 树操作辅助 ——
-
-  /// 在树中查找指定 id 的节点
-  TodoItem? _findInTree(List<TodoItem> items, String id) {
-    for (final i in items) {
-      if (i.id == id) return i;
-      final found = _findInTree(i.children, id);
-      if (found != null) return found;
+  /// 只复制命中节点到根的路径。返回值表示是否找到目标。
+  Future<bool> _update(
+    List<TodoItem> tree,
+    String id,
+    TodoItem Function(TodoItem) change, {
+    bool completeParents = false,
+  }) async {
+    TodoItem? visit(TodoItem node) {
+      if (node.id == id) return change(node);
+      for (var i = 0; i < node.children.length; i++) {
+        final child = visit(node.children[i]);
+        if (child == null) continue;
+        if (identical(child, node.children[i])) return node;
+        final children = [...node.children]..[i] = child;
+        if (completeParents &&
+            node.status == TodoStatus.pending &&
+            children.every((c) => c.status == TodoStatus.done)) {
+          return node.copyWith(
+            children: children,
+            status: TodoStatus.done,
+            updatedAt: DateTime.now(),
+          );
+        }
+        return node.copyWith(children: children);
+      }
+      return null;
     }
-    return null;
+
+    for (final top in tree) {
+      final next = visit(top);
+      if (next == null) continue;
+      if (!identical(next, top)) await _persist([next]);
+      return true;
+    }
+    return false;
   }
 
   /// 找到 id 节点的**父节点** id（顶层节点返回 null）
@@ -278,31 +249,6 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
       if (found != null) return found;
     }
     return null;
-  }
-
-  /// 树中把 id 节点替换为 [f] 的结果（其余不变）
-  List<TodoItem> _mapTree(
-    List<TodoItem> items,
-    String id,
-    TodoItem Function(TodoItem) f,
-  ) {
-    return [
-      for (final i in items)
-        if (i.id == id)
-          f(i)
-        else
-          i.copyWith(children: _mapTree(i.children, id, f)),
-    ];
-  }
-
-  /// 从树中移除 id 节点（含其子树）
-  List<TodoItem> _removeTree(List<TodoItem> items, String id) {
-    final out = <TodoItem>[];
-    for (final i in items) {
-      if (i.id == id) continue; // 跳过被删节点
-      out.add(i.copyWith(children: _removeTree(i.children, id)));
-    }
-    return out;
   }
 
   /// 递归设置整棵子树状态（用于归档 / 恢复）
@@ -316,64 +262,23 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
     );
   }
 
-  /// 向上传播「子任务全部完成 → 父节点自动完成」。
-  /// 仅沿包含 [id] 的分支回溯；沿途若某父节点的所有直接子任务均完成，
-  /// 则把该父节点自动置为 done（已归档的节点不改变）。
-  List<TodoItem> _autoCompleteParents(List<TodoItem> items, String id) {
-    return [
-      for (final i in items)
-        if (i.id == id)
-          i
-        else
-          _maybeCompleteParent(i, _autoCompleteParents(i.children, id)),
-    ];
-  }
-
-  TodoItem _maybeCompleteParent(TodoItem node, List<TodoItem> newChildren) {
-    if (node.status == TodoStatus.archived) {
-      return node.copyWith(children: newChildren);
-    }
-    final allDone =
-        newChildren.isNotEmpty &&
-        newChildren.every((c) => c.status == TodoStatus.done);
-    if (allDone && node.status != TodoStatus.done) {
-      return node.copyWith(
-        children: newChildren,
-        status: TodoStatus.done,
-        updatedAt: DateTime.now(),
-      );
-    }
-    return node.copyWith(children: newChildren);
-  }
-
-  /// 持久化：重写所有顶层文件，并删除已不存在的顶层文件。
-  ///
-  /// [removedIds] 为本次被删除的顶层条目 id：除 JSON 外，
-  /// 还会清理其附件目录 `todo/items/<id>/media/`，避免遗留孤立附件。
   Future<void> _persist(
-    List<TodoItem> tree, {
+    List<TodoItem> changed, {
     List<String> removedIds = const [],
   }) async {
+    if (changed.isEmpty && removedIds.isEmpty) return;
     final store = await ref.read(jsonStoreProvider.future);
-    for (final top in tree) {
-      await store.write('$_dir/${top.id}.json', top.toJson());
-    }
-    // 清理不再存在的顶层文件（含附件目录）
-    final files = await store.listFiles(_dir);
-    final ids = tree.map((t) => t.id).toSet();
-    for (final f in files) {
-      final id = f.replaceAll('.json', '');
-      if (!ids.contains(id)) {
-        await store.delete('$_dir/$f');
-        await store.deleteDirectory('$_dir/$id/media');
+    try {
+      for (final top in changed) {
+        await store.write('$_dir/${top.id}.json', top.toJson());
       }
+      for (final id in removedIds) {
+        await store.delete('$_dir/$id.json');
+        await store.deleteDirectory(todoMediaDir(id));
+      }
+    } finally {
+      ref.invalidateSelf();
     }
-    // deleteItem 传入的已删除条目：其 JSON 在上一轮已不在文件列表中，
-    // 这里同样清理附件目录
-    for (final id in removedIds) {
-      await store.deleteDirectory('$_dir/$id/media');
-    }
-    ref.invalidateSelf();
   }
 }
 
@@ -402,12 +307,7 @@ class TodoTemplateListNotifier extends AsyncNotifier<List<TodoTemplate>> {
   @override
   Future<List<TodoTemplate>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final files = await store.listFiles(_dir);
-    final list = <TodoTemplate>[];
-    for (final f in files) {
-      final json = await store.read('$_dir/$f');
-      if (json != null) list.add(TodoTemplate.fromJson(json));
-    }
+    final list = await store.scanObjects(_dir, TodoTemplate.fromJson).toList();
     list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return list;
   }

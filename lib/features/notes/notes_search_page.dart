@@ -29,22 +29,24 @@ final noteSearchProvider =
     ) async {
       final q = query.trim();
       if (q.isEmpty) return const [];
-      final store = await ref.watch(jsonStoreProvider.future);
+      var cancelled = false;
+      ref.onDispose(() => cancelled = true);
+      final storeFuture = ref.watch(jsonStoreProvider.future);
       final topics = (await ref.watch(noteTopicListProvider.future))
           .where((t) => !t.inTrash)
           .toList();
 
+      final store = await storeFuture;
       final hits = <NoteSearchHit>[];
       final entryHits = <NoteSearchHit>[];
-      for (final t in sortTopics(topics)) {
+      // 主题仓库已排序。旧查询销毁后不再继续扫描后续批次。
+      for (final t in topics) {
+        if (cancelled) return const [];
         if (topicMatches(t, q)) hits.add(NoteSearchHit(topic: t));
         final dir = noteEntriesDir(t.id);
-        final files = await store.listFiles(dir);
         final matched = <NoteEntry>[];
-        for (final f in files) {
-          final json = await store.read('$dir/$f');
-          if (json == null) continue;
-          final e = NoteEntry.fromJson(json);
+        await for (final e in store.scanObjects(dir, NoteEntry.fromJson)) {
+          if (cancelled) return const [];
           if (entryMatches(e, q)) matched.add(e);
         }
         for (final e in sortEntriesDesc(matched)) {

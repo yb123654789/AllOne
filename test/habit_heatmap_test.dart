@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:allone/core/models/common.dart';
 import 'package:allone/core/storage/storage_providers.dart';
 import 'package:allone/core/widgets/heat_map.dart';
 import 'package:allone/features/habit/habit_detail_page.dart';
@@ -82,10 +83,32 @@ void main() {
     });
   });
 
+  test('周日创建的习惯在周一仍能看到第一周', () {
+    final sunday = DateTime(2026, 10, 18);
+    expect(HabitProgress.heatMapWeeks(sunday, sunday), 1);
+    expect(HabitProgress.heatMapWeeks(sunday, DateTime(2026, 10, 19)), 2);
+    expect(HabitProgress.heatMapWeeks(sunday, DateTime(2028)), 53);
+  });
+
   group('界面：详情页热力图', () {
     Future<void> pumpDetail(WidgetTester tester) async {
-      await store.write('habit/habits/h1.json', habitJson);
-      await store.write('habit/checkins/h1.json', checkinJson);
+      // 将八周样本平移到当前周，避免固定日期随时间移出热力图。
+      final now = DateTime.now();
+      final first = DateTime(now.year, now.month, now.day - now.weekday + 1 - 49);
+      final sampleStart = DateTime.utc(2026, 8, 24);
+      String shifted(String date) {
+        final days = DateTime.parse('${date}T00:00:00Z').difference(sampleStart).inDays;
+        return AppTime.dateOnly(DateTime(first.year, first.month, first.day + days));
+      }
+
+      await store.write('habit/habits/h1.json', {
+        ...habitJson,
+        'createdAt': first.toIso8601String(),
+        'updatedAt': now.toIso8601String(),
+      });
+      await store.write('habit/checkins/h1.json', {
+        for (final e in checkinJson.entries) shifted(e.key): e.value,
+      });
       await tester.pumpWidget(
         ProviderScope(
           overrides: [jsonStoreProvider.overrideWith((ref) async => store)],
@@ -139,9 +162,7 @@ void main() {
       await pumpDetail(tester);
 
       final map = tester.widget<HeatMap>(find.byType(HeatMap));
-      // 习惯建于 2026-08-24，今天 2026-10-18 → 约 8 周
-      expect(map.weeks, lessThanOrEqualTo(12));
-      expect(map.weeks, greaterThanOrEqualTo(6));
+      expect(map.weeks, 8);
       // 这么短的图不该需要横向滚动：全部格子都在视野里
       final scrollView = tester.widget<SingleChildScrollView>(
         find.byKey(HeatMap.scrollKey),
@@ -152,7 +173,7 @@ void main() {
     testWidgets('长期习惯的大图默认定位到今天（不是停在一年前）', (tester) async {
       final longHabit = {
         ...habitJson,
-        'createdAt': '2025-01-01T09:00:00.000',
+        'createdAt': DateTime.now().subtract(const Duration(days: 400)).toIso8601String(),
       };
       await store.write('habit/habits/h1.json', longHabit);
       await store.write('habit/checkins/h1.json', checkinJson);

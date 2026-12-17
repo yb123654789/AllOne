@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'atomic_file.dart';
+
 /// 通用 JSON 文件存储引擎。
 ///
 /// 设计要点：
@@ -16,7 +18,6 @@ class JsonStore {
   Future<Map<String, dynamic>?> read(String relativePath) async {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
     try {
-      if (!await file.exists()) return null;
       final text = await file.readAsString();
       final decoded = jsonDecode(text);
       if (decoded is Map<String, dynamic>) return decoded;
@@ -31,7 +32,6 @@ class JsonStore {
   Future<List<Map<String, dynamic>>> readList(String relativePath) async {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
     try {
-      if (!await file.exists()) return [];
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is List) {
         return decoded.whereType<Map<String, dynamic>>().toList();
@@ -42,12 +42,37 @@ class JsonStore {
     }
   }
 
+  /// 每批最多打开 8 个文件，按目录枚举顺序返回，避免一次加载全部原始 JSON。
+  Stream<T> scanObjects<T>(
+    String relativeDir,
+    T Function(Map<String, dynamic>) decode,
+  ) async* {
+    const batchSize = 8;
+    final files = await listFiles(relativeDir);
+    for (var start = 0; start < files.length; start += batchSize) {
+      final batch = files.skip(start).take(batchSize);
+      final records = await Future.wait(
+        batch.map((name) => read('$relativeDir/$name')),
+      );
+      for (final json in records) {
+        if (json == null) continue;
+        final T item;
+        try {
+          item = decode(json);
+        } on TypeError {
+          // 手工修改过的字段类型不正确时，保留原文件，继续读取其余记录。
+          continue;
+        } on FormatException {
+          continue;
+        }
+        yield item;
+      }
+    }
+  }
+
   /// 原子写入 JSON 文件（自动创建父目录）。
   Future<void> write(String relativePath, Map<String, dynamic> json) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
-    await file.parent.create(recursive: true);
-    final content = const JsonEncoder.withIndent('  ').convert(json);
-    await _writeAtomic(file, content);
+    await writeText(relativePath, const JsonEncoder.withIndent('  ').convert(json));
   }
 
   /// 原子写入 JSON 数组文件。
@@ -55,23 +80,18 @@ class JsonStore {
     String relativePath,
     List<Map<String, dynamic>> json,
   ) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
-    await file.parent.create(recursive: true);
-    final content = const JsonEncoder.withIndent('  ').convert(json);
-    await _writeAtomic(file, content);
+    await writeText(relativePath, const JsonEncoder.withIndent('  ').convert(json));
   }
 
-  /// 追加/覆盖写入原始文本（用于导出通用格式）。
-  Future<void> writeText(String relativePath, String content) async {
+  /// 覆盖写入原始文本（用于导出通用格式）。
+  Future<void> writeText(String relativePath, String content) {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
-    await file.parent.create(recursive: true);
-    await _writeAtomic(file, content);
+    return writeAtomic(file, (tmp) => tmp.writeAsString(content, flush: true));
   }
 
   Future<String?> readText(String relativePath) async {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
     try {
-      if (!await file.exists()) return null;
       return await file.readAsString();
     } catch (_) {
       return null;
@@ -82,7 +102,7 @@ class JsonStore {
   Future<void> delete(String relativePath) async {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
     try {
-      if (await file.exists()) await file.delete();
+      await deleteInOrder(file);
     } catch (_) {}
   }
 
@@ -92,11 +112,7 @@ class JsonStore {
   /// 与 [write] 一样先写 `.tmp` 再替换，避免写一半留下坏文件。
   Future<void> writeBytes(String relativePath, List<int> bytes) async {
     final file = File('${root.path}${Platform.pathSeparator}$relativePath');
-    await file.parent.create(recursive: true);
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (await file.exists()) await file.delete();
-    await tmp.rename(file.path);
+    await writeAtomic(file, (tmp) => tmp.writeAsBytes(bytes, flush: true));
   }
 
   /// 递归删除一个目录（用于删除条目时一并清理其附件目录）。
@@ -166,15 +182,5 @@ class JsonStore {
     } catch (_) {
       return [];
     }
-  }
-
-  /// 原子写入：写临时文件 -> 替换目标。
-  Future<void> _writeAtomic(File file, String content) async {
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(content, flush: true);
-    if (await file.exists()) {
-      await file.delete();
-    }
-    await tmp.rename(file.path);
   }
 }
