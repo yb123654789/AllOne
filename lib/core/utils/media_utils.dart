@@ -1,4 +1,6 @@
 import 'dart:io';
+import '../storage/vault.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -30,7 +32,8 @@ class MediaUtils {
     final name =
         '${DateTime.now().millisecondsSinceEpoch}_${src.uri.pathSegments.last}';
     final dest = File('${destDir.path}${Platform.pathSeparator}$name');
-    await src.copy(dest.path);
+    await Vault.copyMedia(src,dest);
+    if (_recorded.remove(src.path)) await src.delete();
     return name;
   }
 
@@ -44,6 +47,7 @@ class MediaUtils {
   /// 于是这段录音既不会被登记为附件、也拿不到文件路径，
   /// 却仍在后台持续写入 —— 最终留下体积巨大、界面里看不到的孤立录音文件
   /// （真实数据中曾出现两段各 500+ MB 的 `*_rec.m4a`）。
+  static final _recorded = <String>{};
   static AudioRecorder? _recorder;
 
   static AudioRecorder get _rec {
@@ -62,6 +66,8 @@ class MediaUtils {
   /// 开始录音到指定路径。返回是否真正开始（无权限时返回 false）。
   static Future<bool> startRecording(String path) async {
     if (!await _rec.hasPermission()) return false;
+    path = p.join((await Vault.temp()).path,p.basename(path));
+    _recorded.add(path);
     await _rec.start(
       const RecordConfig(encoder: AudioEncoder.aacLc),
       path: path,

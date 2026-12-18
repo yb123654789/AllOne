@@ -1,0 +1,119 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+
+import 'atomic_file.dart';
+import 'edit_queue.dart';
+
+/// 导入、迁移与同步共用同盘暂存区。切换前旧目录完整可用。
+class DataTree {
+  final Directory root;
+  DataTree(this.root);
+  Directory get previous => Directory('${root.path}.previous');
+  Directory get stage => Directory('${root.path}.staging');
+  Directory get recovery => Directory('${root.path}.recovery');
+  static const schema = 2;
+  static final _queue = EditQueue();
+  static int revision = 0;
+
+  static String safeName(String raw) {
+    final path = raw.replaceAll('\\', '/');
+    final parts = path.split('/');
+    if (parts.any((s) => s.isEmpty || s == '.' || s == '..' ||
+        s.endsWith(' ') || s.endsWith('.') || s.contains(':') ||
+        s.contains('\x00') || RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+          caseSensitive: false).hasMatch(s))) {
+      throw const FormatException('文件名无效，已停止导入');
+    }
+    return path;
+  }
+
+  static Future<String> hash(File f) async =>
+      (await sha256.bind(f.openRead()).first).toString();
+
+  static Future<void> copy(Directory source, Directory target) async {
+    await target.create(recursive: true);
+    await for (final e in source.list(recursive: true, followLinks: false)) {
+      if (e is Link) throw const FormatException('数据目录中存在链接，已停止切换');
+      if (e is! File) continue;
+      final dest = File(p.join(target.path, p.relative(e.path,from: source.path)));
+      await dest.parent.create(recursive:true);
+      await e.copy(dest.path);
+      if (await hash(e) != await hash(dest)) throw const FormatException('数据副本校验未通过');
+    }
+  }
+
+  /// 首次访问必须先处理上次崩溃遗留的目录，不能抢先创建空目录。
+  Future<void> recover() async {
+    if (await previous.exists()) {
+      if (!await root.exists()) {
+        await previous.rename(root.path);
+      } else {
+        await previous.delete(recursive: true);
+      }
+    }
+    if (await stage.exists()) await stage.delete(recursive: true);
+    await root.create(recursive:true);
+  }
+
+  Future<void> change(Future<void> Function(Directory) apply,
+      {bool preserve = true}) => _queue.run(() async {
+    await recover();
+    final start = revision;
+    try {
+      if (preserve) {
+        await copy(root, stage);
+      } else {
+        await stage.create();
+      }
+      await apply(stage);
+      if (start != revision) throw StateError('数据正在变化，请重试');
+      await root.rename(previous.path);
+      try {
+        await stage.rename(root.path);
+      } catch (_) {
+        await previous.rename(root.path);
+        rethrow;
+      }
+      revision++;
+      try {
+        await previous.delete(recursive:true);
+      } on FileSystemException {
+        // 新目录已生效，退出后下次启动再次清理。
+      }
+    } finally {
+      if (await stage.exists()) await stage.delete(recursive:true);
+    }
+  });
+
+  Future<Directory> checkpoint() => _queue.run(() async {
+    final start = revision;
+    await recovery.create(recursive: true);
+    final work = await recovery.createTemp('.partial-');
+    try {
+      await copy(root, work);
+      if (start != revision) throw StateError('数据正在变化，请重试');
+      final name = 'v$schema-${DateTime.now().millisecondsSinceEpoch}-${const Uuid().v4()}';
+      return await work.rename(p.join(recovery.path, name));
+    } finally {
+      if (await work.exists()) await work.delete(recursive: true);
+    }
+  });
+
+  /// 旧版没有格式标记。首次迁移只新增版本元数据，不改写原始条目。
+  Future<void> prepare() async {
+    await recover();
+    final marker = File(p.join(root.path, '.schema'));
+    var version = 1;
+    if (await marker.exists()) {
+      version = (jsonDecode(await marker.readAsString())['version'] as int);
+    }
+    if (version == schema) return;
+    if (version != 1) throw const FormatException('不支持的数据版本，请保留数据并检查更新');
+    if (!await root.list().isEmpty) await checkpoint();
+    await writeAtomic(marker, (f) => f.writeAsString(jsonEncode({'version':schema}), flush:true));
+  }
+}

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'atomic_file.dart';
+import 'data_tree.dart';
+import 'vault.dart';
 
 /// 通用 JSON 文件存储引擎。
 ///
@@ -28,7 +30,7 @@ class JsonStore {
   /// 只有确实不存在才可初始化新文件。读权限异常和损坏不能当成空数据。
   Future<T?> _strict<T>(String relativePath) async {
     try {
-      final value = jsonDecode(await File(_path(relativePath)).readAsString());
+      final value = jsonDecode(await Vault.readText(File(_path(relativePath))));
       if (value is! T) throw const FormatException('记录格式异常，已保留原件');
       return value;
     } on PathNotFoundException {
@@ -48,7 +50,7 @@ class JsonStore {
   Future<Map<String, dynamic>?> read(String relativePath) async {
     final file = File(_path(relativePath));
     try {
-      final text = await file.readAsString();
+      final text = await Vault.readText(file);
       final decoded = jsonDecode(text);
       if (decoded is Map<String, dynamic>) return decoded;
       return null;
@@ -62,7 +64,7 @@ class JsonStore {
   Future<List<Map<String, dynamic>>> readList(String relativePath) async {
     final file = File(_path(relativePath));
     try {
-      final decoded = jsonDecode(await file.readAsString());
+      final decoded = jsonDecode(await Vault.readText(file));
       if (decoded is List) {
         return decoded.whereType<Map<String, dynamic>>().toList();
       }
@@ -116,13 +118,14 @@ class JsonStore {
   /// 覆盖写入原始文本（用于导出通用格式）。
   Future<void> writeText(String relativePath, String content) {
     final file = File(_path(relativePath));
-    return writeAtomic(file, (tmp) => tmp.writeAsString(content, flush: true));
+    return Vault.write(file,utf8.encode(content))
+        .then((_) { DataTree.revision++; });
   }
 
   Future<String?> readText(String relativePath) async {
     final file = File(_path(relativePath));
     try {
-      return await file.readAsString();
+      return await Vault.readText(file);
     } catch (_) {
       return null;
     }
@@ -132,6 +135,7 @@ class JsonStore {
   Future<void> delete(String relativePath) async {
     final file = File(_path(relativePath));
     await deleteInOrder(file);
+    DataTree.revision++;
   }
 
   /// 原子写入二进制文件（自动创建父目录）。
@@ -140,7 +144,8 @@ class JsonStore {
   /// 与 [write] 一样先写 `.tmp` 再替换，避免写一半留下坏文件。
   Future<void> writeBytes(String relativePath, List<int> bytes) async {
     final file = File(_path(relativePath));
-    await writeAtomic(file, (tmp) => tmp.writeAsBytes(bytes, flush: true));
+    await Vault.write(file,bytes);
+    DataTree.revision++;
   }
 
   /// 递归删除一个目录（用于删除条目时一并清理其附件目录）。
@@ -150,6 +155,7 @@ class JsonStore {
     final dir = Directory(_path(relativeDir));
     try {
       await dir.delete(recursive: true);
+    DataTree.revision++;
     } on PathNotFoundException {
       return;
     }
@@ -162,6 +168,7 @@ class JsonStore {
     await for (final e in dir.list(followLinks: false)) {
       if (e is File && p.basename(e.path).startsWith(prefix)) {
         await deleteInOrder(e);
+    DataTree.revision++;
         removed++;
       }
     }

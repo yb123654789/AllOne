@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
+import '../../core/backup/data_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -50,6 +50,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   Future<void> _loadInfo() async {
     final root = await AppPaths.dataRoot();
     final bytes = await BackupService.dataSizeBytes();
+    if(!mounted) return;
     setState(() {
       _dataDir = root.path;
       _sizeText = _fmtSize(bytes);
@@ -66,67 +67,14 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   }
 
   /// 一键导出：打包全部数据为 zip 并分享（可存 U 盘）
-  Future<void> _export() async {
-    setState(() => _busy = true);
-    try {
-      final zipPath = await BackupService.exportBackup();
-      await Share.shareXFiles([XFile(zipPath)], text: 'AllOne 数据备份（U 盘手动备份用）');
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// 从备份 zip 导入并覆盖
+  Future<void> _export() => exportData(context,ref);
   Future<void> _restore() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-    );
-    final path = result?.files.single.path;
-    if (path == null || !mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入备份'),
-        content: const Text('导入将覆盖当前所有数据，且不可撤销。确定继续吗？\n\n建议先导出一份当前备份。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-            child: const Text('导入并覆盖'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    setState(() => _busy = true);
-    try {
-      await BackupService.restoreFromZip(path);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('导入成功，请重启应用以刷新数据')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导入失败：$e')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await restoreData(context,ref);
+    if(mounted) await _loadInfo();
   }
 
-  /// 导出通用文本（Markdown / txt），打包 zip 后分享
   Future<void> _exportText() async {
+    if(!await confirmPlain(context) || !mounted) return;
     setState(() => _busy = true);
     try {
       final zipPath = await TextExporter.exportText(ref);
@@ -145,6 +93,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
 
   /// 导出全部笔记（合并成一份 Markdown 后分享）
   Future<void> _exportNotes() async {
+    if(!await confirmPlain(context) || !mounted) return;
     setState(() => _busy = true);
     try {
       await NotesExporter.exportAll(ref);
@@ -352,6 +301,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   subtitle: const Text('选择之前导出的 zip，覆盖当前数据'),
                   onTap: _busy ? null : _restore,
                 ),
+                const VaultTile(),
               ],
             ),
           ),

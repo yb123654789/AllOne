@@ -108,7 +108,8 @@ Future<void> showDiaryTransferSheet(
   WidgetRef ref,
   String topicId,
 ) async {
-  final diaries = ref.read(diaryListProvider).valueOrNull ?? const <DiaryEntry>[];
+  final diaries = await ref.read(diaryListProvider.future);
+  if(!context.mounted)return;
   if (diaries.isEmpty) {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('还没有日记可以转存')));

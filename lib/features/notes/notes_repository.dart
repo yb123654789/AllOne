@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../core/storage/vault.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -291,7 +292,7 @@ Future<NoteEntry> createEntryFromDiary({
         name = '${DateTime.now().millisecondsSinceEpoch}_$name';
       }
       try {
-        await src.copy(p.join(destDir.path, name));
+        await Vault.copyMedia(src,File(p.join(destDir.path, name)));
         copied.add(
           MediaAttachment(type: m.type, file: name, size: m.size, note: m.note),
         );

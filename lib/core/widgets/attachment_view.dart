@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import '../storage/vault.dart';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +64,7 @@ String mediaDisplayName(MediaAttachment m) {
 File? resolveMediaFile(MediaAttachment m, String? mediaDir) {
   final name = m.file;
   if (name != null && name.isNotEmpty && mediaDir != null) {
+    if (p.basename(name)!=name || name.contains('\\') || name.contains(':') || name=='..') return null;
     return File(p.join(mediaDir, name));
   }
   final ext = m.external;
@@ -152,6 +154,7 @@ class AttachmentTile extends StatelessWidget {
   /// 照片直接显示缩略图（一眼能看出是哪张，不用先点开）
   Widget _leading(File? file, bool exists) {
     if (media.type == MediaType.photo && file != null && exists) {
+      if (Vault.forFile(file)!=null) return const Icon(Icons.lock_outline);
       return Padding(
         padding: const EdgeInsets.only(right: 8),
         child: ClipRRect(
@@ -196,7 +199,15 @@ Future<void> openAttachment(
   MediaAttachment media, {
   String? mediaDir,
 }) async {
-  final file = resolveMediaFile(media, mediaDir);
+  final original = resolveMediaFile(media, mediaDir);
+  final File? file;
+  try {
+    file = original!=null && original.existsSync() ? await Vault.preview(original) : original;
+  } catch (_) {
+    if(context.mounted) _showProblem(context,'无法读取附件',media,original);
+    return;
+  }
+  if (!context.mounted) return;
   final exists = file != null && file.existsSync();
 
   switch (media.type) {
@@ -634,8 +645,9 @@ class _MediaThumbStripState extends State<MediaThumbStrip> {
     final size = widget.thumbSize;
     Widget content;
     if (m.type == MediaType.photo && file != null && file.existsSync()) {
-      content = Image.file(
+      content = Vault.forFile(file)!=null ? _iconBlock(m.type,size) : Image.file(
         file,
+        cacheWidth: (size*3).round(),
         width: size,
         height: size,
         fit: BoxFit.cover,

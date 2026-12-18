@@ -114,9 +114,8 @@ class _DiaryImportPageState extends ConsumerState<DiaryImportPage> {
       if (files.isEmpty) return;
 
       // 每次选择前刷新一次现有日记指纹
-      _existingKeys = diaryFingerprints(
-        ref.read(diaryListProvider).valueOrNull ?? const <DiaryEntry>[],
-      );
+      _existingKeys = diaryFingerprints(await ref.read(diaryListProvider.future));
+      if(!mounted)return;
 
       for (final f in files) {
         setState(() => _status = '正在解析：${f.name}');

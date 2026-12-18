@@ -33,13 +33,13 @@ class NotesExporter {
 
   /// 导出全部主题（一个文件，按主题分段）
   static Future<void> exportAll(WidgetRef ref) async {
-    final topics = (ref.read(noteTopicListProvider).valueOrNull ?? [])
+    final topics = (await ref.read(noteTopicListProvider.future))
         .where((t) => !t.inTrash)
         .toList();
     if (topics.isEmpty) {
       throw StateError('还没有可导出的笔记');
     }
-    final groups = ref.read(noteGroupListProvider).valueOrNull ?? const <NoteGroup>[];
+    final groups = await ref.read(noteGroupListProvider.future);
     final groupNames = {for (final g in groups) g.id: g.name};
     final entriesByTopic = <String, List<NoteEntry>>{};
     for (final t in topics) {

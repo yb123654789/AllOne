@@ -30,6 +30,20 @@ class TextExporter {
 
   /// 导出全部模块为通用文本，返回 zip 文件路径。
   static Future<String> exportText(WidgetRef ref) async {
+    // 页面按需加载，导出前必须等各模块读取完成。
+    await Future.wait<Object?>([
+      ref.read(diaryListProvider.future),
+      ref.read(todoListProvider.future),
+      ref.read(habitListProvider.future),
+      ref.read(habitCheckinProvider.future),
+      ref.read(courseListProvider.future),
+      ref.read(sectionListProvider.future),
+      ref.read(accountListProvider.future),
+      ref.read(transactionListProvider.future),
+      ref.read(noteTopicListProvider.future),
+      ref.read(noteGroupListProvider.future),
+      ref.read(specialDayListProvider.future),
+    ]);
     final tmp = await getTemporaryDirectory();
     final outDir = Directory(p.join(tmp.path, 'AllOne_export'));
     if (await outDir.exists()) {
@@ -66,7 +80,8 @@ class TextExporter {
       final bytes = await f.readAsBytes();
       encoder.addArchiveFile(ArchiveFile(entry.key, bytes.length, bytes));
     }
-    encoder.close();
+    await encoder.close();
+    await outDir.delete(recursive:true);
     return zipPath;
   }
 
