@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'atomic_file.dart';
 
 /// 通用 JSON 文件存储引擎。
@@ -14,9 +16,37 @@ class JsonStore {
 
   JsonStore(this.root);
 
+  String _path(String relative) {
+    final parts = relative.replaceAll('\\', '/').split('/');
+    if (parts.any((part) => part.isEmpty || part == '.' || part == '..' ||
+        part.contains(':') || part.contains('\x00'))) {
+      throw const FormatException('无效的数据路径');
+    }
+    return p.joinAll([root.path, ...parts]);
+  }
+
+  /// 只有确实不存在才可初始化新文件。读权限异常和损坏不能当成空数据。
+  Future<T?> _strict<T>(String relativePath) async {
+    try {
+      final value = jsonDecode(await File(_path(relativePath)).readAsString());
+      if (value is! T) throw const FormatException('记录格式异常，已保留原件');
+      return value;
+    } on PathNotFoundException {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> readForEdit(String path) =>
+      _strict<Map<String, dynamic>>(path);
+
+  Future<List<Map<String, dynamic>>> listForEdit(String path) async {
+    final values = await _strict<List<dynamic>>(path);
+    return values?.cast<Map<String, dynamic>>().toList() ?? [];
+  }
+
   /// 读取 JSON 文件；不存在或损坏时返回 null。
   Future<Map<String, dynamic>?> read(String relativePath) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
+    final file = File(_path(relativePath));
     try {
       final text = await file.readAsString();
       final decoded = jsonDecode(text);
@@ -30,7 +60,7 @@ class JsonStore {
 
   /// 读取 JSON 数组文件；不存在或损坏时返回空列表。
   Future<List<Map<String, dynamic>>> readList(String relativePath) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
+    final file = File(_path(relativePath));
     try {
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is List) {
@@ -85,12 +115,12 @@ class JsonStore {
 
   /// 覆盖写入原始文本（用于导出通用格式）。
   Future<void> writeText(String relativePath, String content) {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
+    final file = File(_path(relativePath));
     return writeAtomic(file, (tmp) => tmp.writeAsString(content, flush: true));
   }
 
   Future<String?> readText(String relativePath) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
+    final file = File(_path(relativePath));
     try {
       return await file.readAsString();
     } catch (_) {
@@ -100,10 +130,8 @@ class JsonStore {
 
   /// 删除文件（不存在时静默成功）。
   Future<void> delete(String relativePath) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
-    try {
-      await deleteInOrder(file);
-    } catch (_) {}
+    final file = File(_path(relativePath));
+    await deleteInOrder(file);
   }
 
   /// 原子写入二进制文件（自动创建父目录）。
@@ -111,53 +139,33 @@ class JsonStore {
   /// 用于把附件（例如从 PDF 里抽出的照片）落盘；
   /// 与 [write] 一样先写 `.tmp` 再替换，避免写一半留下坏文件。
   Future<void> writeBytes(String relativePath, List<int> bytes) async {
-    final file = File('${root.path}${Platform.pathSeparator}$relativePath');
+    final file = File(_path(relativePath));
     await writeAtomic(file, (tmp) => tmp.writeAsBytes(bytes, flush: true));
   }
 
   /// 递归删除一个目录（用于删除条目时一并清理其附件目录）。
   ///
-  /// 目录不存在时静默成功（幂等）；删除失败不抛出，避免影响主流程。
-  /// 例：`deleteDirectory('todo/items/$id/media')`。
+  /// 目录不存在时幂等，其他错误传给调用者。
   Future<void> deleteDirectory(String relativeDir) async {
-    final dir = Directory('${root.path}${Platform.pathSeparator}$relativeDir');
+    final dir = Directory(_path(relativeDir));
     try {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } catch (_) {
-      // 容错：与 delete() 一致，删除失败静默
+      await dir.delete(recursive: true);
+    } on PathNotFoundException {
+      return;
     }
   }
 
-  /// 删除某目录下所有以 [prefix] 开头的文件（只删文件，不动子目录），
-  /// 全部删光后清理该空目录。
-  ///
-  /// 用于「扁平命名、同一实体占多个文件」的场景，
-  /// 例如记账流水 `ledger/transactions/<accountId>_<yyyy-MM>.json`
-  /// 在删除账户时需要按 `<accountId>_` 前缀一并清理。
-  ///
-  /// 返回实际删除的文件数；目录不存在或失败时静默（不抛出）。
   Future<int> deleteFilesWithPrefix(String relativeDir, String prefix) async {
-    final dir = Directory('${root.path}${Platform.pathSeparator}$relativeDir');
+    final dir = Directory(_path(relativeDir));
+    if (!await dir.exists()) return 0;
     var removed = 0;
-    try {
-      if (!await dir.exists()) return 0;
-      await for (final e in dir.list()) {
-        if (e is! File) continue;
-        final name = e.path.split(Platform.pathSeparator).last;
-        if (!name.startsWith(prefix)) continue;
-        try {
-          await e.delete();
-          removed++;
-        } catch (_) {
-          // 单个文件删除失败不影响其余
-        }
+    await for (final e in dir.list(followLinks: false)) {
+      if (e is File && p.basename(e.path).startsWith(prefix)) {
+        await deleteInOrder(e);
+        removed++;
       }
-      if (removed > 0 && await dir.list().isEmpty) {
-        await dir.delete();
-      }
-    } catch (_) {
-      // 容错：与 delete() 一致，删除失败静默
     }
+    if (removed > 0 && await dir.list().isEmpty) await dir.delete();
     return removed;
   }
 
@@ -166,11 +174,11 @@ class JsonStore {
     String relativeDir, {
     String extension = '.json',
   }) async {
-    final dir = Directory('${root.path}${Platform.pathSeparator}$relativeDir');
+    final dir = Directory(_path(relativeDir));
     try {
       if (!await dir.exists()) return [];
       return await dir
-          .list()
+          .list(followLinks: false)
           .where(
             (e) =>
                 e is File &&

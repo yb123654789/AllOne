@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest # 自带 Visual Studio 工具链
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: 安装 Flutter
         uses: subosito/flutter-action@v2
@@ -97,20 +97,22 @@ jobs:
             installer/output/AllOne_Setup_*.exe
 
       - name: 发布到 GitHub Releases（仅 tag 触发）
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             build/windows/x64/runner/Release/*.zip
             installer/output/AllOne_Setup_*.exe
 
   # —— Android APK ——
   build-android:
+    environment: release
     name: 构建 Android APK (.apk)
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: 安装 Java
         uses: actions/setup-java@v4
@@ -133,8 +135,31 @@ jobs:
           sed -i 's/compileSdk 34/compileSdk 36/' \
             $HOME/.pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle
 
-      - name: 构建 Android APK
-        run: flutter build apk --release
+      - name: 生成签名轮换证明并验证新旧签名
+        env:
+          SIGN_DIR: ${{ runner.temp }}/signing
+          OLD_JKS_BASE64: ${{ secrets.OLD_JKS_BASE64 }}
+          OLD_PASS: ${{ secrets.OLD_PASS }}
+          OLD_KEY_PASS: ${{ secrets.OLD_KEY_PASS }}
+          OLD_ALIAS: ${{ secrets.OLD_ALIAS }}
+          OLD_CERT_SHA256: ${{ secrets.OLD_CERT_SHA256 }}
+          NEW_JKS_BASE64: ${{ secrets.NEW_JKS_BASE64 }}
+          NEW_PASS: ${{ secrets.NEW_PASS }}
+          NEW_KEY_PASS: ${{ secrets.NEW_KEY_PASS }}
+          NEW_ALIAS: ${{ secrets.NEW_ALIAS }}
+          NEW_CERT_SHA256: ${{ secrets.NEW_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$SIGN_DIR"
+          trap 'rm -f android/key.properties "$SIGN_DIR"/{old.jks,new.jks,lineage}' EXIT
+          printf %s "$OLD_JKS_BASE64" | base64 -d > "$SIGN_DIR/old.jks"
+          printf %s "$NEW_JKS_BASE64" | base64 -d > "$SIGN_DIR/new.jks"
+          test -s "$SIGN_DIR/new.jks" && test -s "$SIGN_DIR/old.jks" || exit 1
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$SIGN_DIR/new.jks" "$NEW_PASS" "$NEW_ALIAS" "${NEW_KEY_PASS:-$NEW_PASS}" > android/key.properties
+          flutter build apk --release
+          bash tool/sign_android.sh build/app/outputs/flutter-apk/app-release.apk
 
       # 给产物加上版本号，避免下载多个版本时文件名互相覆盖
       - name: 重命名产物（带版本号）
@@ -153,7 +178,8 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
 
       - name: 发布到 GitHub Releases（仅 tag 触发）
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: build/app/outputs/flutter-apk/*.apk

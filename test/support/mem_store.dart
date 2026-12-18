@@ -10,6 +10,12 @@ import 'package:allone/core/storage/json_store.dart';
 class MemStore extends JsonStore {
   MemStore() : super(Directory.systemTemp);
 
+  @override
+  Future<Map<String, dynamic>?> readForEdit(String path) => read(path);
+
+  @override
+  Future<List<Map<String, dynamic>>> listForEdit(String path) => readList(path);
+
   /// 普通对象文件：路径 -> JSON
   final Map<String, Map<String, dynamic>> objects = {};
 

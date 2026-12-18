@@ -43,5 +43,9 @@ Future<void> writeAtomic(File target, Future<void> Function(File) write) =>
 
 /// 删除也要排在之前的写入之后，避免已删除的记录又被写回。
 Future<void> deleteInOrder(File target) => _inOrder(target, () async {
-  if (await target.exists()) await target.delete();
+  try {
+    await target.delete();
+  } on PathNotFoundException {
+    // 已删除，重复请求仍然成功。
+  }
 });

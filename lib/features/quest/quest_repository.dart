@@ -1,3 +1,4 @@
+import '../../core/storage/edit_queue.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/common.dart';
@@ -420,6 +421,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
 
 /// 投入记录 Notifier：一个任务一个文件，存数组，只追加（可删除单条）
 class InvestLogNotifier extends AsyncNotifier<Map<String, List<InvestLog>>> {
+  final _queue = EditQueue();
   static const _dir = 'quest/logs';
 
   @override
@@ -438,7 +440,7 @@ class InvestLogNotifier extends AsyncNotifier<Map<String, List<InvestLog>>> {
   /// 磁盘上该任务的最新投入记录
   Future<List<InvestLog>> logsOf(String questId) async {
     final store = await ref.read(jsonStoreProvider.future);
-    final list = await store.readList('$_dir/$questId.json');
+    final list = await store.listForEdit('$_dir/$questId.json');
     return list.map(InvestLog.fromJson).toList();
   }
 
@@ -457,7 +459,7 @@ class InvestLogNotifier extends AsyncNotifier<Map<String, List<InvestLog>>> {
     required int minutes,
     String note = '',
     DateTime? at,
-  }) async {
+  }) => _queue.run(() async {
     final current = await logsOf(questId);
     await _writeAll(questId, [
       ...current,
@@ -468,15 +470,15 @@ class InvestLogNotifier extends AsyncNotifier<Map<String, List<InvestLog>>> {
         note: note.trim(),
       ),
     ]);
-  }
+  });
 
-  Future<void> remove(String questId, String logId) async {
+  Future<void> remove(String questId, String logId) => _queue.run(() async {
     final current = await logsOf(questId);
     await _writeAll(
       questId,
       current.where((l) => l.id != logId).toList(),
     );
-  }
+  });
 }
 
 final questListProvider = AsyncNotifierProvider<QuestListNotifier, List<Quest>>(

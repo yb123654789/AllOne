@@ -41,6 +41,8 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
+  final _opened = <String>{};
+
   /// 功能 key -> 页面（顺序与 [kAppFeatures] 一致）
   static final Map<String, Widget> _pages = {
     'diary': const DiaryPage(),
@@ -83,8 +85,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // 即使该功能已从底部导航栏隐藏（隐藏只影响底边栏自身）。
     final bodyIndex = kAppFeatures.indexWhere((f) => f.key == currentKey);
     final safeBodyIndex = bodyIndex < 0 ? 0 : bodyIndex;
+    _opened.add(kAppFeatures[safeBodyIndex].key);
     final children = [
-      for (final f in kAppFeatures) _pages[f.key] ?? const SizedBox.shrink(),
+      for (final f in kAppFeatures)
+        if (_opened.contains(f.key)) _pages[f.key]! else const SizedBox.shrink(),
     ];
 
     // 底边栏只展示可见功能；当前功能被隐藏时（通过工具页功能导航切过来），

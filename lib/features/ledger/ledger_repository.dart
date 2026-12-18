@@ -1,3 +1,4 @@
+import '../../core/storage/edit_queue.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/storage_providers.dart';
@@ -30,9 +31,9 @@ class AccountListNotifier extends AsyncNotifier<List<LedgerAccount>> {
   /// 界面上的确认弹窗已声明「相关流水也会一并删除」，这里必须真正落实。
   Future<void> deleteAccount(String id) async {
     final store = await ref.read(jsonStoreProvider.future);
-    // 先删流水，再删账户：即使中途失败，也不会留下"账户已没、流水还在"的中间态
-    await store.deleteFilesWithPrefix(TransactionListNotifier._dir, '${id}_');
+    // 账户删除失败时保留所有关联流水。
     await store.delete('$_dir/$id.json');
+    await store.deleteFilesWithPrefix(TransactionListNotifier._dir, '${id}_');
     // 只需刷新账户列表：TransactionListNotifier.build() 里 watch 了
     // accountListProvider，账户集合一变它会自动重建。
     // 这里**不要**再 invalidate(transactionListProvider) ——
@@ -44,6 +45,7 @@ class AccountListNotifier extends AsyncNotifier<List<LedgerAccount>> {
 
 /// 流水 Notifier：加载全部账户流水为平铺列表
 class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
+  final _queue = EditQueue();
   static const _dir = 'ledger/transactions';
 
   @override
@@ -68,11 +70,14 @@ class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
     return all;
   }
 
-  Future<void> addTransaction(Transaction t) async {
+  Future<void> addTransaction(Transaction t) => _queue.run(() async {
     final store = await ref.read(jsonStoreProvider.future);
     final month = t.date.length >= 7 ? t.date.substring(0, 7) : t.date;
     final path = '$_dir/${t.accountId}_$month.json';
-    final existing = await store.read(path);
+    final existing = await store.readForEdit(path);
+    if (existing != null && existing['records'] is! List) {
+      throw const FormatException('账本损坏，已停止写入');
+    }
     final records = existing == null
         ? <Transaction>[t]
         : [
@@ -89,17 +94,20 @@ class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
       ).toJson(),
     );
     ref.invalidateSelf();
-  }
+  });
 
   Future<void> deleteTransaction(
     String id,
     String accountId,
     String date,
-  ) async {
+  ) => _queue.run(() async {
     final store = await ref.read(jsonStoreProvider.future);
     final month = date.length >= 7 ? date.substring(0, 7) : date;
     final path = '$_dir/${accountId}_$month.json';
-    final existing = await store.read(path);
+    final existing = await store.readForEdit(path);
+    if (existing != null && existing['records'] is! List) {
+      throw const FormatException('账本损坏，已停止写入');
+    }
     if (existing == null) return;
     final m = MonthlyRecords.fromJson(existing);
     final remaining = m.records.where((r) => r.id != id).toList();
@@ -116,7 +124,7 @@ class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
       );
     }
     ref.invalidateSelf();
-  }
+  });
 }
 
 final accountListProvider =

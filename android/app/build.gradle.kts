@@ -4,11 +4,7 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// —— 发布签名（应用内自动更新依赖它）——
-// 必须**始终用同一个密钥**签名：Android 只允许签名一致的 APK 覆盖安装。
-// debug 签名不行 —— 每台机器 / 每次 CI 构建的 debug 密钥都不同，
-// 新 APK 会报「签名不一致」装不上去，用户只能卸载重装（数据全丢）。
-// 密钥与密码随仓库保存，见 android/.gitignore 的说明。
+// 仅从本地或受保护的构建环境中读取签名材料。
 import java.util.Properties
 import java.io.FileInputStream
 
@@ -60,14 +56,15 @@ android {
 
     buildTypes {
         release {
-            // 找不到密钥时才退回 debug 签名：这种产物**无法**覆盖安装已发布的 App，
-            // 只能用于本地临时测试。
-            signingConfig = if (hasReleaseKey) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
+    }
+}
+
+// 不允许把调试签名或无签名安装包误作发布版。
+tasks.configureEach {
+    if (name == "preReleaseBuild") {
+        doFirst { check(hasReleaseKey) { "缺少发布签名，请配置本地 key.properties" } }
     }
 }
 

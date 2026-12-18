@@ -1,0 +1,56 @@
+name: Candidate smoke tests
+on:
+  push:
+    branches: [codex/storage-reliability]
+    paths:
+      - '.github/workflows/candidate.yml'
+      - 'tool/sign_android.sh'
+      - 'android/app/build.gradle.kts'
+      - 'tool/candidate.txt'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.1'
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --reporter expanded
+      - run: flutter build windows --release
+        if: success() || failure()
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.1'
+          cache: true
+      - run: flutter pub get
+      - name: 临时密钥构建与轮换演练，不发布安装包
+        run: |
+          set -euo pipefail
+          export SIGN_DIR=$(mktemp -d)
+          export OLD_ALIAS=demo NEW_ALIAS=demo OLD_PASS=ephemeral NEW_PASS=ephemeral
+          for key in old new; do
+            keytool -genkeypair -keystore "$SIGN_DIR/$key.jks" -alias demo -keyalg RSA -keysize 2048 -validity 2 -storepass ephemeral -dname 'CN=AllOne-Test'
+            keytool -exportcert -keystore "$SIGN_DIR/$key.jks" -alias demo -storepass ephemeral | sha256sum | cut -d' ' -f1 > "$SIGN_DIR/$key.hash"
+          done
+          export OLD_CERT_SHA256=$(cat "$SIGN_DIR/old.hash")
+          export NEW_CERT_SHA256=$(cat "$SIGN_DIR/new.hash")
+          printf 'storeFile=%s\nstorePassword=ephemeral\nkeyAlias=demo\nkeyPassword=ephemeral\n' "$SIGN_DIR/new.jks" > android/key.properties
+          sed -i 's/compileSdk 34/compileSdk 36/' "$HOME"/.pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle
+          flutter build apk --release
+          bash tool/sign_android.sh build/app/outputs/flutter-apk/app-release.apk

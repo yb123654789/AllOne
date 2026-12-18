@@ -1,3 +1,4 @@
+import '../../core/storage/edit_queue.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/app_paths.dart';
@@ -68,6 +69,7 @@ class HabitListNotifier extends AsyncNotifier<List<Habit>> {
 /// **该习惯的全部历史打卡覆盖成只剩今天这一条**。
 /// 从磁盘读同时消除这两个问题。
 class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
+  final _queue = EditQueue();
   static const _dir = 'habit/checkins';
 
   @override
@@ -86,7 +88,7 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
   /// 磁盘上该习惯的最新打卡表（不存在则空）
   Future<CheckinMap> _mapOf(String habitId) async {
     final store = await ref.read(jsonStoreProvider.future);
-    final json = await store.read('$_dir/$habitId.json');
+    final json = await store.readForEdit('$_dir/$habitId.json');
     return json == null ? const CheckinMap() : CheckinMap.fromJson(json);
   }
 
@@ -97,29 +99,29 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
   }
 
   /// 打卡：本次累加 [amount]（数量 / 分钟）。当天目标为「一次即完成」时用 1。
-  Future<void> checkin(String habitId, String date, {int amount = 1}) async {
+  Future<void> checkin(String habitId, String date, {int amount = 1}) => _queue.run(() async {
     final current = await _mapOf(habitId);
     final entries = Map<String, int>.from(current.entries);
     // 若某天已被标记为失败，重新打卡时清零失败标记
     final base = (entries[date] ?? 0) < 0 ? 0 : (entries[date] ?? 0);
     entries[date] = base + (amount <= 0 ? 1 : amount);
     await _write(habitId, CheckinMap(entries: entries));
-  }
+  });
 
   /// 标记某天为「失败 / 未完成」（存入 -1）
-  Future<void> failCheckin(String habitId, String date) async {
+  Future<void> failCheckin(String habitId, String date) => _queue.run(() async {
     final current = await _mapOf(habitId);
     final entries = Map<String, int>.from(current.entries);
     entries[date] = -1;
     await _write(habitId, CheckinMap(entries: entries));
-  }
+  });
 
-  Future<void> uncheckin(String habitId, String date) async {
+  Future<void> uncheckin(String habitId, String date) => _queue.run(() async {
     final current = await _mapOf(habitId);
     final entries = Map<String, int>.from(current.entries);
     entries.remove(date);
     await _write(habitId, CheckinMap(entries: entries));
-  }
+  });
 
   /// 批量修改历史记录（仅由热力图里的**手动操作**调用）：
   /// 改写打卡文件，并追加一条审计日志（原因必填，由界面校验）。
@@ -131,7 +133,7 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
     required HabitEditAction action,
     required String reason,
     int amount = 1,
-  }) async {
+  }) => _queue.run(() async {
     if (dates.isEmpty) return 0;
     final current = await _mapOf(habitId);
     final entries = Map<String, int>.from(current.entries);
@@ -171,13 +173,14 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
     );
     await ref.read(habitLogProvider.notifier).append(habitId, log);
     return applied.length;
-  }
+  });
 }
 
 /// 修改记录（审计日志）Notifier：按习惯存一个数组，只追加。
 ///
 /// 与打卡一样：写之前**从磁盘读**，避免用旧快照把已有日志覆盖掉。
 class HabitLogNotifier extends AsyncNotifier<Map<String, List<HabitEditLog>>> {
+  final _queue = EditQueue();
   static const _dir = 'habit/logs';
 
   @override
@@ -196,12 +199,12 @@ class HabitLogNotifier extends AsyncNotifier<Map<String, List<HabitEditLog>>> {
   /// 磁盘上该习惯的最新日志列表
   Future<List<HabitEditLog>> logsOf(String habitId) async {
     final store = await ref.read(jsonStoreProvider.future);
-    final list = await store.readList('$_dir/$habitId.json');
+    final list = await store.listForEdit('$_dir/$habitId.json');
     return list.map(HabitEditLog.fromJson).toList();
   }
 
   /// 追加一条日志（新的在后）
-  Future<void> append(String habitId, HabitEditLog log) async {
+  Future<void> append(String habitId, HabitEditLog log) => _queue.run(() async {
     final store = await ref.read(jsonStoreProvider.future);
     final current = await logsOf(habitId);
     final all = [...current, log];
@@ -210,7 +213,7 @@ class HabitLogNotifier extends AsyncNotifier<Map<String, List<HabitEditLog>>> {
       all.map((e) => e.toJson()).toList(),
     );
     ref.invalidateSelf();
-  }
+  });
 }
 
 final habitListProvider = AsyncNotifierProvider<HabitListNotifier, List<Habit>>(
