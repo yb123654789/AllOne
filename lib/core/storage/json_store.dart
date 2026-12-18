@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'atomic_file.dart';
 import 'data_tree.dart';
 import 'vault.dart';
+import 'record_index.dart';
+import 'edit_queue.dart';
 
 /// 通用 JSON 文件存储引擎。
 ///
@@ -17,6 +19,51 @@ class JsonStore {
   final Directory root;
 
   JsonStore(this.root);
+
+  RecordIndex? _index;
+  final _indexReads=EditQueue();
+  void resetIndex(){_index?.close();_index=null;}
+  void _changed(String path,String? text){
+    final dir=p.posix.dirname(path);
+    if(_index?.ready(dir)!=true || !path.endsWith('.json'))return;
+    try{
+      _index!.put(dir,p.posix.basename(path),text==null?null:jsonDecode(text) as Map<String,dynamic>);
+    }catch(_){resetIndex();}
+  }
+
+  /// 首次按批建立缓存，以后只替换有变化的行。缓存不可用时回退到源记录。
+  Future<List<Map<String,dynamic>>?> indexed(String dir,{String query='',int limit=-1,int offset=0}) =>
+      _indexReads.run(()async{
+        if(runtimeType!=JsonStore)return null;
+        try{
+          final index=_index??=RecordIndex();
+          if(!index.ready(dir)){
+            final start=DataTree.revision;
+            index.clear(dir);
+            final names=await listFiles(dir);
+            for(var i=0;i<names.length;i+=8){
+              final batch=names.skip(i).take(8).toList();
+              final rows=await Future.wait(batch.map((name)=>read('$dir/$name')));
+              if(_index!=index)return null;
+              for(var j=0;j<batch.length;j++){
+                if(rows[j]!=null)index.put(dir,batch[j],rows[j]);
+              }
+            }
+            if(start!=DataTree.revision||_index!=index)return null;
+            index.markReady(dir);
+          }
+          return index.query(dir,query:query,limit:limit,offset:offset);
+        }catch(_){resetIndex();return null;}
+      });
+
+  Stream<T> indexedObjects<T>(String dir,T Function(Map<String,dynamic>) decode,{String query=''}) async*{
+    final rows=await indexed(dir,query:query);
+    if(rows==null){yield* scanObjects(dir,decode);return;}
+    for(final row in rows){
+      try{yield decode(row);}on TypeError{continue;}on FormatException{continue;}
+    }
+  }
+
 
   String _path(String relative) {
     final parts = relative.replaceAll('\\', '/').split('/');
@@ -119,7 +166,7 @@ class JsonStore {
   Future<void> writeText(String relativePath, String content) {
     final file = File(_path(relativePath));
     return Vault.write(file,utf8.encode(content))
-        .then((_) { DataTree.revision++; });
+        .then((_) { DataTree.revision++; _changed(relativePath,content); });
   }
 
   Future<String?> readText(String relativePath) async {
@@ -135,6 +182,7 @@ class JsonStore {
   Future<void> delete(String relativePath) async {
     final file = File(_path(relativePath));
     await deleteInOrder(file);
+    _changed(relativePath,null);
     DataTree.revision++;
   }
 
@@ -155,7 +203,8 @@ class JsonStore {
     final dir = Directory(_path(relativeDir));
     try {
       await dir.delete(recursive: true);
-    DataTree.revision++;
+      resetIndex();
+      DataTree.revision++;
     } on PathNotFoundException {
       return;
     }
@@ -168,7 +217,8 @@ class JsonStore {
     await for (final e in dir.list(followLinks: false)) {
       if (e is File && p.basename(e.path).startsWith(prefix)) {
         await deleteInOrder(e);
-    DataTree.revision++;
+        _changed('$relativeDir/${p.basename(e.path)}',null);
+        DataTree.revision++;
         removed++;
       }
     }

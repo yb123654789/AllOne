@@ -7,5 +7,7 @@ import 'json_store.dart';
 /// 各模块通过 `ref.watch(jsonStoreProvider)` 获取同一份 JsonStore。
 final jsonStoreProvider = FutureProvider<JsonStore>((ref) async {
   final root = await AppPaths.dataRoot();
-  return JsonStore(root);
+  final store=JsonStore(root);
+  ref.onDispose(store.resetIndex);
+  return store;
 });

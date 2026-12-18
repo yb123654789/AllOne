@@ -45,7 +45,7 @@ final noteSearchProvider =
         if (topicMatches(t, q)) hits.add(NoteSearchHit(topic: t));
         final dir = noteEntriesDir(t.id);
         final matched = <NoteEntry>[];
-        await for (final e in store.scanObjects(dir, NoteEntry.fromJson)) {
+        await for (final e in store.indexedObjects(dir, NoteEntry.fromJson,query:q)) {
           if (cancelled) return const [];
           if (entryMatches(e, q)) matched.add(e);
         }

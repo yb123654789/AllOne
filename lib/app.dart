@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/models/common.dart';
 import 'core/models/nav_settings.dart';
 import 'core/storage/nav_providers.dart';
+import 'core/storage/storage_providers.dart';
 import 'core/theme.dart';
 import 'core/updater/update_ui.dart';
 import 'features/calendar/calendar_page.dart';
@@ -40,7 +41,21 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
+  @override
+  void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed && mounted){
+      ref.read(jsonStoreProvider).valueOrNull?.resetIndex();
+      if(ModalRoute.of(context)?.isCurrent==true)ref.invalidate(jsonStoreProvider);
+    }
+  }
+
   final _opened = <String>{};
 
   /// 功能 key -> 页面（顺序与 [kAppFeatures] 一致）
@@ -59,6 +74,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       // 启动时静默检查更新（每天最多一次；发现新版本才提示，失败不打扰）
@@ -96,8 +112,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final barIndex = visible.indexWhere((f) => f.key == currentKey);
     final safeBarIndex = barIndex < 0 ? 0 : barIndex;
 
+    final pages=IndexedStack(index:safeBodyIndex,children:children);
+    if(visible.length==1)return Scaffold(body:pages,bottomNavigationBar:SafeArea(child:
+      TextButton.icon(onPressed:()=>ref.read(homeTabProvider.notifier).state=visible.first.key,
+        icon:Icon(visible.first.icon),label:Text(visible.first.label))));
+    if(MediaQuery.sizeOf(context).width>=1000){
+      return Scaffold(body:Row(children:[
+        NavigationRail(scrollable:true,labelType:NavigationRailLabelType.all,selectedIndex:barIndex<0?null:barIndex,
+          onDestinationSelected:(i)=>ref.read(homeTabProvider.notifier).state=visible[i].key,
+          destinations:[for(final f in visible)NavigationRailDestination(icon:Icon(f.icon),
+            selectedIcon:Icon(f.selectedIcon),label:Text(f.label))]),
+        const VerticalDivider(width:1),Expanded(child:pages)]));
+    }
     return Scaffold(
-      body: IndexedStack(index: safeBodyIndex, children: children),
+      body: pages,
       bottomNavigationBar: NavigationBar(
         selectedIndex: safeBarIndex,
         // 功能多（加笔记后最多 9 个）时，只给选中项显示文字：

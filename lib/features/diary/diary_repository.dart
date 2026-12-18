@@ -14,7 +14,7 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
   @override
   Future<List<DiaryEntry>> build() async {
     final store = await ref.watch(jsonStoreProvider.future);
-    final list = await store.scanObjects(_dir, DiaryEntry.fromJson).toList();
+    final list = await store.indexedObjects(_dir, DiaryEntry.fromJson).toList();
     // 排序：置顶优先，再按创建时间倒序
     list.sort((a, b) {
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -27,6 +27,7 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
   Future<void> saveEntry(DiaryEntry entry) async {
     final store = await ref.read(jsonStoreProvider.future);
     await store.write('$_dir/${entry.id}.json', entry.toJson());
+    ref.invalidate(diaryPageProvider);
     ref.invalidateSelf();
   }
 
@@ -36,6 +37,7 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
     await store.delete('$_dir/$id.json');
     // 清理整个附件目录（照片/录音/视频），避免残留孤立附件
     await store.deleteDirectory(diaryMediaDir(id));
+    ref.invalidate(diaryPageProvider);
     ref.invalidateSelf();
   }
 
@@ -89,7 +91,8 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
       await store.write('$_dir/$id.json', e.toJson());
       written++;
     }
-    if (written > 0) ref.invalidateSelf();
+    if (written > 0) ref.invalidate(diaryPageProvider);
+    ref.invalidateSelf();
     return written;
   }
 }
@@ -130,3 +133,15 @@ final diaryTemplateListProvider =
 
 /// 生成附件保存目录相对路径
 String diaryMediaDir(String entryId) => 'diary/entries/$entryId/media';
+
+/// 保留完整列表供日历、筛选和导出使用。首页只解析已经请求的条目。
+final diaryPageProvider=FutureProvider.autoDispose.family<List<DiaryEntry>,int>((ref,count)async{
+  final store=await ref.watch(jsonStoreProvider.future);
+  final rows=await store.indexed('diary/entries',limit:count+1);
+  if(rows==null)return (await ref.watch(diaryListProvider.future)).take(count+1).toList();
+  try{
+    return rows.map(DiaryEntry.fromJson).toList();
+  }on TypeError{
+    return (await ref.watch(diaryListProvider.future)).take(count+1).toList();
+  }
+});
