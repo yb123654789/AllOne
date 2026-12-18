@@ -217,7 +217,7 @@ Future<void> openAttachment(
         context,
         MaterialPageRoute(
           builder: (_) =>
-              ImageViewerPage(file: file, title: mediaDisplayName(media)),
+              ImageViewerPage(file: file!, title: mediaDisplayName(media)),
         ),
       );
     case MediaType.audio:
@@ -226,7 +226,7 @@ Future<void> openAttachment(
         context,
         MaterialPageRoute(
           builder: (_) =>
-              AudioPlayerPage(file: file, title: mediaDisplayName(media)),
+              AudioPlayerPage(file: file!, title: mediaDisplayName(media)),
         ),
       );
     case MediaType.video:
@@ -239,7 +239,7 @@ Future<void> openAttachment(
       }
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => VideoViewer(file: file)),
+        MaterialPageRoute(builder: (_) => VideoViewer(file: file!)),
       );
     case MediaType.videoLink:
     case MediaType.file:

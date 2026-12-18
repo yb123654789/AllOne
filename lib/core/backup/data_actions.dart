@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:file_picker/file_picker.dart';
@@ -28,7 +27,7 @@ Future<String?> askPassword(BuildContext context,String title,{bool create=false
         FilledButton(onPressed:value.length>=10 && (!create || value==repeat)?
           ()=>Navigator.pop(ctx,value):null,child:const Text('确定')),
       ],
-    ))));
+    )));
 }
 
 Future<bool> confirmData(BuildContext context,String title,String message) async =>

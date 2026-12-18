@@ -1,4 +1,5 @@
 ﻿import 'dart:io';
+import '../../core/widgets/draft_editor.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,11 +29,11 @@ class DiaryEditPage extends ConsumerStatefulWidget {
   ConsumerState<DiaryEditPage> createState() => _DiaryEditPageState();
 }
 
-class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
+class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindingObserver, DraftEditor<DiaryEditPage> {
   /// 大视频阈值：超过则转外链引用
   static const int largeFileThreshold = 50 * 1024 * 1024;
 
-  late final String _entryId;
+  late String _entryId;
   late final TextEditingController _titleCtrl;
   late final TextEditingController _plainCtrl;
   final List<String> _tags = [];
@@ -70,23 +71,60 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
       // 模板新建：继承模板正文
       _plainCtrl.text = widget.template!.plainText;
     }
+    beginDraft();
   }
 
   @override
   void dispose() {
+    endDraft();
     _titleCtrl.dispose();
     _plainCtrl.dispose();
     super.dispose();
   }
 
+  @override
+  Future<void> saveFromKeyboard()=>_save();
+
   Future<void> _save() async {
-    final title = _titleCtrl.text.trim();
-    final plain = _plainCtrl.text;
+    await saveDraft();
+  }
+
+  @override
+  String get draftPath=>'drafts/diary/${widget.entry?.id??"new"}.json';
+  @override
+  String get mediaPath=>diaryMediaDir(_entryId);
+  @override
+  List<TextEditingController> get fields=>[_titleCtrl,_plainCtrl];
+
+  @override
+  void restoreFields(Map<String,dynamic> data){
+    final e=DiaryEntry.fromJson(data);
+    if(e.id.isEmpty || e.id.contains('/') || e.id.contains('\\') || (widget.entry!=null && widget.entry!.id!=e.id))throw const FormatException('草稿标识异常');
+    _entryId=e.id;
+    _titleCtrl.text=e.title;
+    _plainCtrl.text=e.plainText;
+    _tags..clear()..addAll(e.tags);
+    _media..clear()..addAll(e.media);
+    _locEnabled=e.locationStamp.enabled;
+    _locName=e.locationStamp.name;
+    _locLat=e.locationStamp.lat;
+    _locLng=e.locationStamp.lng;
+    _tsEnabled=e.timeStamp.enabled;
+    _tsNodeDate=DateTime.tryParse(e.timeStamp.nodeDate??'');
+    _tsPinTop=e.timeStamp.pinTop;
+  }
+
+  @override
+  Map<String,dynamic> snapshot()=>_entry().toJson();
+
+  DiaryEntry _entry() {
+    final title=_titleCtrl.text;
+    final plain=_plainCtrl.text;
     final now = DateTime.now();
-    final entry = DiaryEntry(
+    return DiaryEntry(
       id: _entryId,
       templateId: widget.template?.id ?? widget.entry?.templateId,
-      title: title.isEmpty ? plain.split('\n').first : title,
+      title: title,
       plainText: plain,
       createdAt: widget.entry?.createdAt ?? now,
       updatedAt: now,
@@ -105,8 +143,14 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
       media: List.of(_media),
       pinned: _tsPinTop && _tsEnabled,
     );
+  }
+
+  @override
+  Future<Object?> commitEntry() async {
+    final raw=_entry();
+    final entry=raw.copyWith(title:raw.title.trim().isEmpty ? raw.plainText.split('\n').first : raw.title.trim());
     await ref.read(diaryListProvider.notifier).saveEntry(entry);
-    if (mounted) Navigator.pop(context);
+    return null;
   }
 
   Future<void> _addMedia(MediaType type) async {
@@ -147,6 +191,7 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
     final dir = Directory(p.join(store.root.path, diaryMediaDir(_entryId)));
     final name = await MediaUtils.copyToDir(picked, dir);
     if (name != null) {
+      addedFile(name);
       setState(() {
         _media.add(MediaAttachment(type: type, file: name, size: size));
       });
@@ -215,11 +260,18 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
   }
 
   @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    markDraft();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return draftFrame(Scaffold(
       appBar: AppBar(
         title: Text(widget.entry == null ? '写日记' : '编辑日记'),
         actions: [
+          ConstrainedBox(constraints:const BoxConstraints(maxWidth:104),child:draftLabel()),
           IconButton(
             onPressed: _save,
             tooltip: '保存',
@@ -258,7 +310,7 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
           _buildAttachmentBar(),
         ],
       ),
-    );
+    ));
   }
 
   /// 三种「戳」+ 标签：横向滚动快捷条
@@ -409,6 +461,7 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> {
           final size = await f.length();
           final name = await MediaUtils.copyToDir(f, dir);
           if (name != null && mounted) {
+            addedFile(name);
             setState(
               () => _media.add(
                 MediaAttachment(type: MediaType.audio, file: name, size: size),
