@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/ui_prefs.dart';
+import '../storage/space.dart';
 import '../storage/ui_prefs_providers.dart';
 import '../theme.dart';
 import 'update_models.dart';
@@ -245,6 +246,9 @@ Future<String?> _downloadAndInstall(
       },
     );
 
+    if(Platform.isAndroid && await Space.channel.invokeMethod<bool>('compatible',file.path)!=true){
+      return '包名、版本号或签名不兼容，已停止更新。请保留当前应用和数据，勿卸载。';
+    }
     onProgress(1,'正在创建并校验本地恢复点…');
     await UpdateService.backupDataDir();
     if (Platform.isWindows) {

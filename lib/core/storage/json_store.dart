@@ -18,7 +18,8 @@ import 'edit_queue.dart';
 class JsonStore {
   final Directory root;
 
-  JsonStore(this.root);
+  JsonStore(this.root,{this.useIndex=true});
+  final bool useIndex;
 
   RecordIndex? _index;
   final _indexReads=EditQueue();
@@ -33,8 +34,7 @@ class JsonStore {
 
   /// 首次按批建立缓存，以后只替换有变化的行。缓存不可用时回退到源记录。
   Future<List<Map<String,dynamic>>?> indexed(String dir,{String query='',int limit=-1,int offset=0}) =>
-      _indexReads.run(()async{
-        if(runtimeType!=JsonStore)return null;
+      !useIndex?Future.value(null):_indexReads.run(()async{
         try{
           final index=_index??=RecordIndex();
           if(!index.ready(dir)){
@@ -55,6 +55,22 @@ class JsonStore {
           return index.query(dir,query:query,limit:limit,offset:offset);
         }catch(_){resetIndex();return null;}
       });
+
+  Future<Map<String,Map<String,int>>> dates(String dir,String from,String through)async{
+    await indexed(dir,limit:0);
+    if(_index?.ready(dir)==true){
+      try{return _index!.dates(dir,from,through);}catch(_){resetIndex();}
+    }
+    final result=<String,Map<String,int>>{};
+    for(final name in await listFiles(dir)){
+      final map=await read('$dir/$name');
+      if(map==null)continue;
+      result[name]={for(final e in map.entries)
+        if(e.value is num && e.key.compareTo(from)>=0 && e.key.compareTo(through)<=0)
+          e.key:(e.value as num).toInt()};
+    }
+    return result;
+  }
 
   Stream<T> indexedObjects<T>(String dir,T Function(Map<String,dynamic>) decode,{String query=''}) async*{
     final rows=await indexed(dir,query:query);

@@ -24,7 +24,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
   @override
   Widget build(BuildContext context) {
     final accountsAsync = ref.watch(accountListProvider);
-    final txAsync = ref.watch(transactionListProvider);
+    final today=AppTime.dateOnly(DateTime.now());
+    final txAsync = ref.watch(ledgerPeriodProvider(today.substring(0,_period=='year'?4:7)));
     final settingsAsync = ref.watch(ledgerSettingsProvider);
     return Scaffold(
       appBar: AppBar(
@@ -105,7 +106,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
   Widget _body(
     BuildContext context,
     List<LedgerAccount> accounts,
-    List<Transaction> txs,
+    LedgerPeriod data,
     LedgerSettings settings,
   ) {
     final now = DateTime.now();
@@ -119,7 +120,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
       _ => t.date.startsWith(year),
     };
 
-    final periodTxs = txs.where(inPeriod).toList();
+    final periodTxs = data.records.where(inPeriod).toList();
     final income = periodTxs
         .where((t) => t.type == TxType.income)
         .fold(0.0, (a, t) => a + t.amount);
@@ -238,7 +239,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
             style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
           ),
         ),
-        for (final a in accounts) _accountCard(context, a, txs),
+        for (final a in accounts) _accountCard(context, a, data),
         // 流水列表
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
@@ -334,17 +335,10 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
   Widget _accountCard(
     BuildContext context,
     LedgerAccount a,
-    List<Transaction> txs,
+    LedgerPeriod data,
   ) {
-    final accTxs = txs.where((t) => t.accountId == a.id).toList();
-    final balance =
-        a.initialBalance +
-        accTxs
-            .where((t) => t.type == TxType.income)
-            .fold(0.0, (s, t) => s + t.amount) -
-        accTxs
-            .where((t) => t.type == TxType.expense)
-            .fold(0.0, (s, t) => s + t.amount);
+    final accTxs=data.records.where((t)=>t.accountId==a.id);
+    final balance=a.initialBalance+(data.net[a.id]??0);
 
     // 该账户在当前周期（日/月/年）内的统计
     final now = DateTime.now();
@@ -372,7 +366,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
         leading: Text(a.icon, style: const TextStyle(fontSize: 24)),
         title: Text(a.name.isEmpty ? '未命名账户' : a.name),
         subtitle: Text(
-          '共 ${accTxs.length} 笔 · $periodLabel 收 ${periodIncome.toStringAsFixed(2)} / 支 ${periodExpense.toStringAsFixed(2)}',
+          '共 ${data.count[a.id]??0} 笔 · $periodLabel 收 ${periodIncome.toStringAsFixed(2)} / 支 ${periodExpense.toStringAsFixed(2)}',
         ),
         shape: const Border(),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

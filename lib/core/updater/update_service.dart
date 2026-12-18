@@ -255,7 +255,7 @@ class UpdateService {
       '/SUPPRESSMSGBOXES',
       '/NORESTART',
       '/CLOSEAPPLICATIONS',
-      '/RESTARTAPPLICATIONS',
+      '/ALLONELAUNCH=1',
     ], mode: ProcessStartMode.detached);
   }
 

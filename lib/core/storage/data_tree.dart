@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'atomic_file.dart';
 import 'edit_queue.dart';
+import 'space.dart';
 
 /// 导入、迁移与同步共用同盘暂存区。切换前旧目录完整可用。
 class DataTree {
@@ -64,6 +65,7 @@ class DataTree {
     await recover();
     final start = revision;
     try {
+      await Space.check(root,await Space.size(root));
       if (preserve) {
         await copy(root, stage);
       } else {
@@ -92,6 +94,7 @@ class DataTree {
   Future<Directory> checkpoint() => _queue.run(() async {
     final start = revision;
     await recovery.create(recursive: true);
+    await Space.check(root,await Space.size(root));
     final work = await recovery.createTemp('.partial-');
     try {
       await copy(root, work);

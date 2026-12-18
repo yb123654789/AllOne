@@ -39,6 +39,15 @@ class RecordIndex {
     if(_fts && search.isNotEmpty)_db.execute('INSERT INTO words(rowid,search) VALUES (?,?)',[_db.lastInsertRowId,search]);
   }
 
+  Map<String,Map<String,int>> dates(String dir,String from,String through){
+    final result=<String,Map<String,int>>{};
+    final rows=_db.select("SELECT docs.name AS file,j.key AS day,j.value AS n FROM docs,json_each(docs.body) j WHERE dir=? AND j.key BETWEEN ? AND ? AND j.type IN ('integer','real')",[dir,from,through]);
+    for(final row in rows){
+      (result[row['file'] as String]??={})[row['day'] as String]=(row['n'] as num).toInt();
+    }
+    return result;
+  }
+
   List<Map<String,dynamic>> query(String dir,{String query='',int limit=-1,int offset=0}){
     final q=query.trim().toLowerCase();
     final args=<Object?>[dir];

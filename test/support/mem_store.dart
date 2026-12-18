@@ -8,7 +8,7 @@ import 'package:allone/core/storage/json_store.dart';
 /// 不会被推进 —— 页面会永远停在 loading 指示器上，`pumpAndSettle` 空等。
 /// 所以 widget 测试一律用内存存储，不要碰 `Directory.systemTemp`。
 class MemStore extends JsonStore {
-  MemStore() : super(Directory.systemTemp);
+  MemStore() : super(Directory.systemTemp,useIndex:false);
 
   @override
   Future<Map<String, dynamic>?> readForEdit(String path) => read(path);

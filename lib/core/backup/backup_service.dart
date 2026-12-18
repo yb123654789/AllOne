@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../storage/app_paths.dart';
 import '../storage/data_tree.dart';
+import '../storage/space.dart';
 import '../storage/vault.dart';
 import 'package:uuid/uuid.dart';
 import '../storage/atomic_file.dart';
@@ -67,8 +68,7 @@ class BackupService {
   }
 
   /// 读取待办数据，算出「回收站条目」的 id 集合（用于排除）。
-  static Future<Set<String>> _trashTodoIds() async {
-    final root = await AppPaths.dataRoot();
+  static Future<Set<String>> _trashTodoIds(Directory root) async {
     final dir = Directory(p.join(root.path, 'todo', 'items'));
     final ids = <String>{};
     if (!await dir.exists()) return ids;
@@ -106,7 +106,7 @@ class BackupService {
 
     // 需要排除的回收站条目 id（用于跳过其 JSON 与整个附件目录）
     final trashIds = options.excludeTrash
-        ? await _trashTodoIds()
+        ? await _trashTodoIds(root)
         : const <String>{};
 
     final start = DataTree.revision;
@@ -172,6 +172,7 @@ class BackupService {
       final encrypted = File(p.join(inbox.path,Vault.marker));
       final from = await encrypted.exists() ? await Vault.unlock(inbox,password??'') : null;
       final to = Vault.home?.path == root.path ? Vault.current : null;
+      await Space.check(root,await Space.size(root)+await Space.size(inbox));
       await DataTree(root).change((stage) async {
         await for(final f in inbox.list(recursive:true,followLinks:false)){
           if(f is! File) continue;
@@ -206,6 +207,8 @@ class BackupService {
     final input = InputFileStream(zipPath);
     try {
       final archive = ZipDecoder().decodeBuffer(input);
+      final expected=archive.fold<int>(0,(sum,file)=>sum+file.size);
+      await Space.check(stage,expected);
       final seen = <String>{};
       for (final file in archive) {
         if (file.isSymbolicLink) throw const FormatException('备份不得含链接');

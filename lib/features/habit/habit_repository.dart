@@ -56,6 +56,8 @@ class HabitListNotifier extends AsyncNotifier<List<Habit>> {
     await store.delete('habit/logs/$id.json');
     // 清理该习惯的附件目录，避免残留孤立附件
     await store.deleteDirectory(habitMediaDir(id));
+    ref.invalidate(habitRangeProvider);
+    ref.invalidate(habitCheckinProvider);
     ref.invalidateSelf();
   }
 }
@@ -95,6 +97,7 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
   Future<void> _write(String habitId, CheckinMap updated) async {
     final store = await ref.read(jsonStoreProvider.future);
     await store.write('$_dir/$habitId.json', updated.toJson());
+    ref.invalidate(habitRangeProvider);
     ref.invalidateSelf();
   }
 
@@ -231,3 +234,10 @@ final habitLogProvider =
 
 /// 习惯附件目录
 String habitMediaDir(String habitId) => 'habit/habits/$habitId/media';
+
+/// 日历按可见日期查询；习惯详情和连续天数使用完整历史，不截断跨月连续记录。
+final habitRangeProvider=FutureProvider.autoDispose.family<Map<String,CheckinMap>,(String,String)>((ref,range) async {
+  final store=await ref.watch(jsonStoreProvider.future);
+  final days=await store.dates('habit/checkins',range.$1,range.$2);
+  return {for(final e in days.entries)e.key.substring(0,e.key.length-5):CheckinMap(entries:e.value)};
+});

@@ -91,6 +91,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: ShouldLaunch
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 ; 注意：这里**故意没有** [UninstallDelete] 删除数据目录的条目。
@@ -100,17 +101,22 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 var
   DeleteData: Boolean;
 
+function ShouldLaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:ALLONELAUNCH|0}') = '1';
+end;
+
 { 卸载询问：默认按钮为「否」（保留数据）。
   静默卸载（升级时 Setup 会自动调用旧卸载器）取默认值 = 否，
   因此升级永远不会删除数据。 }
 function InitializeUninstall(): Boolean;
 begin
-  DeleteData := MsgBox(
+  DeleteData := SuppressibleMsgBox(
     '是否同时删除全部个人数据？' + #13#10 + #13#10 +
     '数据目录：Documents\AllOneData' + #13#10 +
     '（含日记、待办、习惯、课程表、记账、日历、附件等全部内容）' + #13#10 + #13#10 +
     '建议选择「否」保留数据 —— 以后重新安装 AllOne 还能继续使用。',
-    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
   Result := True;
 end;
 
