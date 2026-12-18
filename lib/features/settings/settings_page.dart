@@ -300,6 +300,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   onTap: _busy ? null : _restore,
                 ),
                 const VaultTile(),
+                const SyncTile(),
               ],
             ),
           ),

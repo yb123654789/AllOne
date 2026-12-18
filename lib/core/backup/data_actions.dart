@@ -9,6 +9,7 @@ import '../storage/app_paths.dart';
 import '../storage/storage_providers.dart';
 import '../storage/vault.dart';
 import 'backup_service.dart';
+import 'sync_service.dart';
 
 Future<String?> askPassword(BuildContext context,String title,{bool create=false}) async {
   var value='',repeat='';
@@ -124,5 +125,48 @@ class VaultTile extends ConsumerWidget {
           return true;
         });
       });
+  }
+}
+
+class SyncTile extends ConsumerWidget {
+  const SyncTile({super.key});
+  @override
+  Widget build(BuildContext context,WidgetRef ref){
+    ref.watch(jsonStoreProvider);
+    final key=Vault.current;
+    if(key==null)return const ListTile(leading:Icon(Icons.sync_disabled),
+      title:Text('双端同步'),subtitle:Text('如需在两台设备间交换同步包，请先在两端启用加密。'));
+    final service=SyncService(Vault.home!,key);
+    return ExpansionTile(leading:const Icon(Icons.sync),title:const Text('双端同步'),
+      subtitle:const Text('离线交换加密包。合并后再发回另一端。仅同步八个模块，不含草稿和设备偏好。'),
+      children:[
+        ListTile(title:const Text('发送加密同步包'),onTap:()=>runDataAction(context,ref,()async{
+          final path=await service.export();
+          await Share.shareXFiles([XFile(path)],text:'AllOne 加密同步包');
+          return false;
+        })),
+        ListTile(title:const Text('合并另一台设备的同步包'),onTap:()async{
+          final file=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['zip']);
+          final path=file?.files.single.path;
+          if(path==null||!context.mounted)return;
+          final pass=await askPassword(context,'输入发送端口令');
+          if(pass==null||!context.mounted||!await confirmData(context,'合并数据',
+              '包括对方已删除的记录。同一文件两边都改过时需选择版本，记账以账户月为单位。覆盖前保留本机恢复点，请保留原同步包。'))return;
+          if(!context.mounted)return;
+          await runDataAction(context,ref,()async{
+            await service.import(path,pass,(name,deleted,other)async{
+              if(!context.mounted)return null;
+              return showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+                title:const Text('两端修改冲突'),content:Text('$name\n本机${deleted?"已删除":"有修改"}，对方${other?"已删除":"有修改"}。'),
+                actions:[
+                  TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消合并')),
+                  TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('保留本机')),
+                  FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('采用对方')),
+                ]));
+            });
+            return true;
+          });
+        })
+      ]);
   }
 }

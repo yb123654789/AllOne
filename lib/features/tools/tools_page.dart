@@ -302,6 +302,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   onTap: _busy ? null : _restore,
                 ),
                 const VaultTile(),
+                const SyncTile(),
               ],
             ),
           ),

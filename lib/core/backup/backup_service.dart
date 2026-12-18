@@ -95,6 +95,7 @@ class BackupService {
     BackupOptions options = BackupOptions.none,
     Directory? source,
     File? output,
+    bool Function(String)? include,
   }) async {
     final root = source ?? await AppPaths.dataRoot();
     final ts = DateTime.now();
@@ -121,6 +122,7 @@ class BackupService {
             .relative(entity.path, from: root.path)
             .replaceAll('\\', '/');
 
+        if(include==null ? rel.startsWith('.sync/') : !include(rel))continue;
         // 1) 排除回收站条目（JSON 文件 + 同 id 的附件目录）
         if (trashIds.isNotEmpty && _isUnderTrashItem(rel, trashIds)) {
           continue;
@@ -166,6 +168,7 @@ class BackupService {
     final inbox = await root.parent.createTemp('.allone-import-');
     try {
       await unpack(zipPath,inbox);
+      if(await Directory(p.join(inbox.path,'.sync')).exists())throw const FormatException('请从「双端同步」导入同步包');
       final encrypted = File(p.join(inbox.path,Vault.marker));
       final from = await encrypted.exists() ? await Vault.unlock(inbox,password??'') : null;
       final to = Vault.home?.path == root.path ? Vault.current : null;
