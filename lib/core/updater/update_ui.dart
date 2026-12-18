@@ -22,8 +22,8 @@ Future<void> checkUpdateOnStartup(
   WidgetRef ref,
 ) async {
   if (!UpdateService.canSelfUpdate) return;
-  final prefs = ref.read(uiPrefsProvider).valueOrNull;
-  if (prefs == null) return;
+  final prefs = await ref.read(uiPrefsProvider.future);
+  if(!context.mounted)return;
 
   // 一天最多查一次：GitHub 匿名接口有次数限制（60 次/小时/IP）
   final last = prefs.str(UiPrefs.lastUpdateCheckKey);
@@ -32,7 +32,9 @@ Future<void> checkUpdateOnStartup(
     if (t != null && DateTime.now().difference(t).inHours < 24) return;
   }
 
-  final info = await UpdateService.checkForUpdate(proxy: prefs.updateProxy);
+  final check = await UpdateService.check(proxy: prefs.updateProxy);
+  if(!context.mounted||check.status==CheckStatus.failed)return;
+  final info=check.info;
   await ref
       .read(uiPrefsProvider.notifier)
       .set(UiPrefs.lastUpdateCheckKey, DateTime.now().toIso8601String());
@@ -76,34 +78,23 @@ Future<void> showUpdateDialog(
         ),
       ),
     );
-    target = await UpdateService.checkForUpdate(proxy: proxy);
+    final result = await UpdateService.check(proxy: proxy);
+    target=result.info;
     if (!context.mounted) return;
     Navigator.pop(context); // 关掉「检查中」
     await checking;
     if (!context.mounted) return;
     if (target == null) {
-      final sysProxy = await UpdateService.detectSystemProxy();
-      if (!context.mounted) return;
-      await _info(
-        context,
-        '没有检测到新版本',
-        '当前版本：$current\n'
-        '没有检测到比它更新的发布。\n\n'
-        '可能的原因：\n'
-        '1. 确实已经是最新版本；\n'
-        '2. 网络问题（国内直连 GitHub 常被重置）——'
-        '当前${sysProxy.isEmpty ? '未检测到系统代理' : '系统代理为 $sysProxy'}'
-        '${proxy == 'direct' ? '，且已手动设为直连' : ''}；\n'
-        '3. 上游还没有发布新版本。\n\n'
-        '如果是网络问题，可在「设置 → 更新代理」里指定代理（如 127.0.0.1:7890）。',
-      );
+      await _info(context,'检查更新',switch(result.status){
+        CheckStatus.latest=>'已是最新版本 $current',
+        CheckStatus.unpublished=>'当前渠道暂无可用发布',
+        _=>'检查失败，请检查网络和设置中的更新代理后重试。',
+      });
       return;
     }
   }
 
   final asset = target.assetFor(UpdateService.target);
-  final needBackup = UpdateService.needsBackupBeforeUpdate(current);
-  var backup = needBackup; // 从会删数据的旧版本升级时默认备份
   var busy = false;
   var progress = 0.0;
   var status = '';
@@ -152,26 +143,7 @@ Future<void> showUpdateDialog(
                     ),
                   ),
                 const SizedBox(height: 12),
-                // 更新前备份：默认从会删数据的旧版本升级时开启
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: backup,
-                  onChanged: busy
-                      ? null
-                      : (v) => setState(() => backup = v ?? false),
-                  title: const Text('更新前备份数据', style: TextStyle(fontSize: 13)),
-                  subtitle: Text(
-                    needBackup
-                        ? '检测到你当前版本较旧：它的卸载程序会删除数据目录，'
-                              '升级时会自动卸载旧版。强烈建议保持勾选。'
-                        : '把 AllOneData 完整复制一份到「文档」目录下（可选）。',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
+                const Text('校验通过后将自动创建本地恢复点。若系统提示签名冲突，请取消安装并保留旧版。'),
                 if (busy) ...[
                   const SizedBox(height: 8),
                   LinearProgressIndicator(
@@ -227,7 +199,6 @@ Future<void> showUpdateDialog(
                       ctx,
                       target!,
                       asset,
-                      backup: backup,
                       proxy: proxy,
                       onProgress: (v, s) => setState(() {
                         progress = v;
@@ -250,30 +221,19 @@ Future<void> showUpdateDialog(
   );
 }
 
-/// 下载 → （可选）备份 → 安装。返回错误信息，成功返回 null。
+/// 下载、校验、创建恢复点后再安装。返回错误信息，成功返回 null。
 Future<String?> _downloadAndInstall(
   BuildContext context,
   UpdateInfo info,
   UpdateAsset asset, {
-  required bool backup,
   required void Function(double progress, String status) onProgress,
   String proxy = '',
 }) async {
   try {
-    if (backup) {
-      onProgress(0, '正在备份数据目录（可能较慢，请勿关闭）…');
-      final path = await UpdateService.backupDataDir(
-        onProgress: (files, bytes) => onProgress(
-          0,
-          '正在备份数据：$files 个文件 / ${(bytes / 1024 / 1024).toStringAsFixed(1)} MB',
-        ),
-      );
-      onProgress(0, '数据已备份到 $path');
-    }
-
     onProgress(0, '正在下载安装包…');
     final file = await UpdateService.download(
       asset,
+      version:info.version,
       proxy: proxy,
       onProgress: (got, total) {
         final v = total > 0 ? got / total : 0.0;
@@ -285,6 +245,8 @@ Future<String?> _downloadAndInstall(
       },
     );
 
+    onProgress(1,'正在创建并校验本地恢复点…');
+    await UpdateService.backupDataDir();
     if (Platform.isWindows) {
       onProgress(1, '下载完成，正在启动安装程序（安装完成后会自动打开新版本）…');
       await UpdateService.installWindows(file.path);
@@ -304,6 +266,7 @@ Future<String?> _downloadAndInstall(
       if (err != null) {
         return '$err\nAPK 已下载到：${file.path}\n可手动点击安装。';
       }
+      if(context.mounted)Navigator.pop(context);
       return null;
     }
 
