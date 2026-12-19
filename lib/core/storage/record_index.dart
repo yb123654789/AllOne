@@ -47,9 +47,25 @@ class RecordIndex {
     _db.execute('DELETE FROM docs WHERE dir=?', [dir]);
   }
 
-  void put(String dir, String name, Map<String, dynamic>? value) {
+  /// 每批共用一次事务，数据库入口中不跨异步等待持有事务。
+  void addBatch(String dir, List<String> names, List<Map<String, dynamic>?> rows) {
     if (_closed) return;
-    if (_fts) {
+    _db.execute('BEGIN');
+    try {
+      for (var i = 0; i < names.length; i++) {
+        final value = rows[i];
+        if (value != null) put(dir, names[i], value, inserting: true);
+      }
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void put(String dir, String name, Map<String, dynamic>? value, {bool inserting = false}) {
+    if (_closed) return;
+    if (_fts && !inserting) {
       _db.execute(
         'DELETE FROM words WHERE rowid IN (SELECT rowid FROM docs WHERE dir=? AND name=?)',
         [dir, name],

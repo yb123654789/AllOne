@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../core/storage/vault.dart';
+import '../../core/storage/atomic_file.dart';
+import '../quest/quest_repository.dart';
 
 import '../calendar/calendar_repository.dart';
 import '../diary/diary_repository.dart';
@@ -30,10 +32,29 @@ class TextExporter {
 
   /// 导出全部模块为通用文本，返回 zip 文件路径。
   static Future<String> exportText(WidgetRef ref) async {
+    final files = await buildFiles(ref);
+    final tmp = await (await Vault.temp()).createTemp('text-');
+    final out = File(p.join(tmp.path, 'AllOne_export_${DateTime.now().millisecondsSinceEpoch}.zip'));
+    await writeAtomic(out, (temp) async {
+      final encoder = ZipFileEncoder()..create(temp.path);
+      try {
+        for (final file in files.entries) {
+          encoder.addArchiveFile(ArchiveFile.string(file.key, file.value));
+        }
+      } finally {
+        await encoder.close();
+      }
+    });
+    return out.path;
+  }
+
+  static Future<Map<String, String>> buildFiles(WidgetRef ref) async {
     // 页面按需加载，导出前必须等各模块读取完成。
     await Future.wait<Object?>([
       ref.read(diaryListProvider.future),
       ref.read(todoListProvider.future),
+      ref.read(questListProvider.future),
+      ref.read(questLogProvider.future),
       ref.read(habitListProvider.future),
       ref.read(habitCheckinProvider.future),
       ref.read(courseListProvider.future),
@@ -44,14 +65,7 @@ class TextExporter {
       ref.read(noteGroupListProvider.future),
       ref.read(specialDayListProvider.future),
     ]);
-    final tmp = await getTemporaryDirectory();
-    final outDir = Directory(p.join(tmp.path, 'AllOne_export'));
-    if (await outDir.exists()) {
-      await outDir.delete(recursive: true);
-    }
-    await outDir.create(recursive: true);
-
-    final files = <String, String>{
+    return <String, String>{
       'README.md': _readme(),
       '01_diary.md': _diary(ref),
       '02_todo.md': _todo(ref),
@@ -60,29 +74,28 @@ class TextExporter {
       '05_ledger.md': _ledger(ref),
       '06_calendar.md': _calendar(ref),
       '07_notes.md': await _notes(ref),
+      '08_quests.md': _quests(ref),
     };
+  }
 
-    for (final entry in files.entries) {
-      final f = File(p.join(outDir.path, entry.key));
-      await f.writeAsString(entry.value, flush: true);
+  static String _quests(WidgetRef ref) {
+    final quests = ref.read(questListProvider).requireValue;
+    final logs = ref.read(questLogProvider).requireValue;
+    final out = StringBuffer('# 任务\n');
+    for (final q in quests) {
+      out.writeln('\n## ${q.title}');
+      out.writeln('${q.statusLabel} · ${q.progressLabel}${q.archived ? " · 已归档" : ""}');
+      if (q.parentId.isNotEmpty) out.writeln('父任务 ${q.parentId}');
+      out.writeln('编号 ${q.id} · ${q.startDate} 至 ${q.targetDate}');
+      if (q.vision.isNotEmpty) out.writeln('\n${q.vision}\n');
+      for (final m in q.milestones) {
+        out.writeln('- [${m.done ? "x" : " "}] ${m.title} ${m.dueDate}');
+      }
+      for (final log in logs[q.id] ?? const []) {
+        out.writeln('- ${log.at.toIso8601String()} · ${log.minutes} 分钟 ${log.note}');
+      }
     }
-
-    // 打包 zip
-    final ts = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final stamp =
-        '${ts.year}${two(ts.month)}${two(ts.day)}_${two(ts.hour)}${two(ts.minute)}';
-    final zipPath = p.join(tmp.path, 'AllOne_export_$stamp.zip');
-    final encoder = ZipFileEncoder();
-    encoder.create(zipPath);
-    for (final entry in files.entries) {
-      final f = File(p.join(outDir.path, entry.key));
-      final bytes = await f.readAsBytes();
-      encoder.addArchiveFile(ArchiveFile(entry.key, bytes.length, bytes));
-    }
-    await encoder.close();
-    await outDir.delete(recursive:true);
-    return zipPath;
+    return out.toString();
   }
 
   static String _readme() =>
@@ -96,7 +109,8 @@ class TextExporter {
       '- 04_schedule.md 课程表\n'
       '- 05_ledger.md   记账\n'
       '- 06_calendar.md 日历特殊日子\n'
-      '- 07_notes.md    笔记（按主题 + 年月时间线）\n\n'
+      '- 07_notes.md    笔记（按主题 + 年月时间线）\n'
+      '- 08_quests.md   任务、里程碑和投入日志\n\n'
       '> 完整原始数据（JSON + 附件）请用「设置 → 导出备份 zip」。\n';
 
   static String _diary(WidgetRef ref) {

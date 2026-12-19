@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/deletion.dart';
+import '../../core/backup/data_actions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme.dart';
@@ -102,7 +103,15 @@ class _NoteTopicPageState extends ConsumerState<NoteTopicPage> {
                         ),
                       );
                     case 'export':
-                      await NotesExporter.exportTopic(ref, topic: topic, groupName: groupText);
+                      if (!await confirmPlain(context) || !context.mounted) return;
+                      await runDataAction(context, ref, () async {
+                        await NotesExporter.exportTopic(
+                          ref,
+                          topic: topic,
+                          groupName: groupText,
+                        );
+                        return false;
+                      });
                     case 'fromDiary':
                       await showDiaryTransferSheet(context, ref, widget.topicId);
                     case 'delete':

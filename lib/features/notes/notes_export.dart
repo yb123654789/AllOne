@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../core/storage/vault.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'notes_logic.dart';
@@ -68,7 +68,7 @@ class NotesExporter {
     String baseName, {
     String? text,
   }) async {
-    final tmp = await getTemporaryDirectory();
+    final tmp = await (await Vault.temp()).createTemp('notes-');
     final ts = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
     final stamp =

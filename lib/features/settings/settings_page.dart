@@ -285,7 +285,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   title: const Text('导出通用文本'),
                   subtitle: const Text(
-                    '将日记 / 待办 / 习惯 / 课程 / 记账导出为 Markdown / txt，'
+                    '将八个模块的记录导出为 Markdown / txt，'
                     '任何设备可用记事本打开',
                   ),
                   onTap: _busy ? null : _exportText,

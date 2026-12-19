@@ -5,6 +5,7 @@ on:
     branches: [codex/storage-reliability]
     paths:
       - 'tool/storage_benchmark.dart'
+      - 'lib/core/storage/record_index.dart'
       - '.github/workflows/benchmark.yml'
 permissions:
   contents: read

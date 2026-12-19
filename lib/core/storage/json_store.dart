@@ -63,9 +63,7 @@ class JsonStore {
                   batch.map((name) => read('$dir/$name')),
                 );
                 if (_index != index) return null;
-                for (var j = 0; j < batch.length; j++) {
-                  if (rows[j] != null) index.put(dir, batch[j], rows[j]);
-                }
+                index.addBatch(dir, batch, rows);
               }
               if (start != DataTree.revision || _index != index) return null;
               index.markReady(dir);
