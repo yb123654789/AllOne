@@ -23,6 +23,11 @@ jobs:
           flutter-version: '3.47.1'
           cache: true
       - run: flutter pub get
+      - name: 检查开发分支 Dart 格式
+        if: github.event_name == 'push'
+        run: |
+          dart format lib/core/{storage/{atomic_file,data_tree,edit_queue,json_store,record_index,space,storage_providers,vault},backup/{backup_service,data_actions,sync_service},updater/{update_models,update_service,update_signature,update_ui},widgets/{attachment_view,draft_editor},utils/media_utils}.dart lib/{main,app}.dart lib/features/{calendar/calendar_page,ledger/{ledger_page,ledger_repository},diary/{diary_repository,diary_page,diary_edit_page},notes/{note_entry_edit_page,notes_search_page},habit/habit_repository,todo/todo_repository,quest/quest_repository,settings/settings_page,tools/tools_page}.dart test/{data_tree,edit_queue,range,record_index,sync_service,verified_update,storage_reliability,diary_attachment_ui}_test.dart tool/sign_update.dart
+          git diff --no-color -- lib test tool/sign_update.dart | gzip -c | base64 -w 8000 | sed 's/^/format-patch /'
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test --reporter expanded
         if: success() || failure()

@@ -260,7 +260,7 @@ class JsonStore {
           )
           .map((e) => e.path.split(Platform.pathSeparator).last)
           .toList();
-    } catch (_) {
+    } on PathNotFoundException {
       return [];
     }
   }

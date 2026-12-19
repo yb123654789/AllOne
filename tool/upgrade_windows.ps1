@@ -7,7 +7,7 @@ $legacy = "$env:RUNNER_TEMP\legacy.exe"
 Invoke-WebRequest 'https://github.com/yb123654789/AllOne/releases/download/v1.4.0/AllOne_Setup_v1.4.0.exe' -OutFile $legacy
 if ((Get-FileHash $legacy).Hash -ne 'fdf9ce893e88d9821efbc7857bd157188b2a0d01752dd189d1ce4c771c658acb') { throw '旧安装包校验失败' }
 function Install-AllOneCandidate($installer, $launch) {
-  $job = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLONELAUNCH=$launch" -PassThru
+  $job = Start-Process -WindowStyle Hidden $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLONELAUNCH=$launch" -PassThru
   if (-not $job.WaitForExit(90000) -or $job.ExitCode -ne 0) { throw '安装失败' }
 }
 Install-AllOneCandidate $legacy 0

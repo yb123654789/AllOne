@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:archive/archive_io.dart';
@@ -39,6 +40,23 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   group('单文件写入', () {
+    test('读取尚未结束时，同路径的删除等待文件关闭', () async {
+      await store.write('a.json', {'n':1});
+      final file=File(p.join(root.path,'a.json'));
+      final opened=Completer<void>(), release=Completer<void>();
+      final reader=inFileOrder(file,() async {
+        final handle=await file.open();
+        opened.complete();
+        try{await release.future;}finally{await handle.close();}
+      });
+      await opened.future;
+      final deletion=store.delete('a.json');
+      await store.write('b.json',{'n':2});
+      expect(await file.exists(),isTrue);
+      release.complete();
+      await Future.wait([reader,deletion]);
+      expect(await file.exists(),isFalse);
+    });
     test('快速连续覆盖和删除遵守调用顺序', () async {
       await Future.wait([
         for (var n = 0; n < 25; n++) store.write('a.json', {'n': n}),

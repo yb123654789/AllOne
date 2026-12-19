@@ -117,11 +117,11 @@ class Vault {
     } finally {await input.close();}
   }
 
-  static Future<String> readText(File f) async {
+  static Future<String> readText(File f) => inFileOrder(f, () async {
     final vault=forFile(f);
     if(vault==null) return f.readAsString();
     return vault.open(f,relative(f,home!)).transform(utf8.decoder).join();
-  }
+  });
 
   static Future<void> write(File f,List<int> bytes) {
     final vault=forFile(f);

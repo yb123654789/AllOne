@@ -141,6 +141,6 @@ mixin DraftEditor<T extends ConsumerStatefulWidget> on ConsumerState<T>, Widgets
   }
 
   Widget draftLabel()=>ValueListenableBuilder<String>(valueListenable:_notice,
-      builder:(_,text,__)=>text.isEmpty?const SizedBox.shrink():TextButton(
+      builder:(_,text,_)=>text.isEmpty?const SizedBox.shrink():TextButton(
         onPressed:()=>text.contains('失败')||text.contains('未保存')?_flush():saveDraft(discard:true),child:Text(text,style:const TextStyle(fontSize:12))));
 }

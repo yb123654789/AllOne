@@ -7,7 +7,7 @@ import 'package:uuid/uuid.dart';
 /// 同一 isolate 内，同一路径按调用顺序执行，其他文件之间互不阻塞。
 final _pending = <String, Future<void>>{};
 
-Future<void> _inOrder(File file, Future<void> Function() action) async {
+Future<T> inFileOrder<T>(File file, Future<T> Function() action) async {
   final path = p.normalize(file.absolute.path);
   final key = Platform.isWindows ? path.toLowerCase() : path;
   final previous = _pending[key];
@@ -15,7 +15,7 @@ Future<void> _inOrder(File file, Future<void> Function() action) async {
   _pending[key] = done.future;
   try {
     if (previous != null) await previous;
-    await action();
+    return await action();
   } finally {
     if (identical(_pending[key], done.future)) _pending.remove(key);
     // 失败只返回给本次调用者，后续操作仍可继续。
@@ -23,14 +23,27 @@ Future<void> _inOrder(File file, Future<void> Function() action) async {
   }
 }
 
+/// Windows 的索引器等外部进程可能短暂占用文件。只重试共享冲突。
+Future<void> _retrySharing(Future<void> Function() operation) async {
+  for (var attempt = 0;; attempt++) {
+    try {
+      await operation();
+      return;
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows || attempt >= 5 || !const <int>{32, 33}.contains(error.osError?.errorCode)) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: 20 << attempt));
+    }
+  }
+}
+
 /// 在目标所在目录写入独立临时文件。写入成功后直接替换，绝不提前删除旧文件。
 Future<void> writeAtomic(File target, Future<void> Function(File) write) =>
-    _inOrder(target, () async {
+    inFileOrder(target, () async {
       await target.parent.create(recursive: true);
       final tmp = File(p.join(target.parent.path, 'allone.${const Uuid().v4()}.tmp'));
       try {
         await write(tmp);
-        await tmp.rename(target.path);
+        await _retrySharing(() => tmp.rename(target.path));
       } catch (_) {
         try {
           await tmp.delete();
@@ -42,9 +55,9 @@ Future<void> writeAtomic(File target, Future<void> Function(File) write) =>
     });
 
 /// 删除也要排在之前的写入之后，避免已删除的记录又被写回。
-Future<void> deleteInOrder(File target) => _inOrder(target, () async {
+Future<void> deleteInOrder(File target) => inFileOrder(target, () async {
   try {
-    await target.delete();
+    await _retrySharing(() => target.delete());
   } on PathNotFoundException {
     // 已删除，重复请求仍然成功。
   }

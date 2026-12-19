@@ -91,8 +91,10 @@ class DiaryListNotifier extends AsyncNotifier<List<DiaryEntry>> {
       await store.write('$_dir/$id.json', e.toJson());
       written++;
     }
-    if (written > 0) ref.invalidate(diaryPageProvider);
-    ref.invalidateSelf();
+    if (written > 0) {
+      ref.invalidate(diaryPageProvider);
+      ref.invalidateSelf();
+    }
     return written;
   }
 }
