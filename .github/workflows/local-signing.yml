@@ -1,0 +1,86 @@
+name: Build for local signing
+on:
+  push:
+    branches: [codex/storage-reliability]
+    paths: ['.github/workflows/local-signing.yml', 'tool/update-public.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.1'
+          cache: true
+      - name: 校验更新公钥与候选版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$(tr -d '\r\n' < tool/update-public.txt)
+          [[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+          grep -Eq '^version: 2\.0\.0\+8[[:space:]]*$' pubspec.yaml
+          echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
+          mkdir staging
+      - run: flutter pub get --enforce-lockfile
+      - name: 生成 Windows 安装器和便携版，检查旧版覆盖
+        if: runner.os == 'Windows'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          flutter build windows --release "--dart-define=UPDATE_PUBLIC_KEY=$env:UPDATE_PUBLIC_KEY"
+          if ($LASTEXITCODE) { throw 'Windows 构建失败' }
+          ./tool/upgrade_windows.ps1
+          Copy-Item installer/output/AllOne_Setup_v2.0.0.exe staging/
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath staging/AllOne-v2.0.0-Windows.zip
+          Get-FileHash staging/* | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-for-local-signing
+          path: staging/*
+          if-no-files-found: error
+          retention-days: 3
+      - name: 临时签名仅供构建，分片保存以便本机重新签名
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bash tool/check_legacy.sh
+          ks="$RUNNER_TEMP/temporary.p12"
+          keytool -genkeypair -keystore "$ks" -alias temporary -keyalg RSA -keysize 2048 -validity 2 -storepass ephemeral -dname 'CN=AllOne-Build-Only'
+          printf 'storeFile=%s\nstorePassword=ephemeral\nkeyAlias=temporary\nkeyPassword=ephemeral\n' "$ks" > android/key.properties
+          sed -i 's/compileSdk 34/compileSdk 36/' "$HOME"/.pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle
+          flutter build apk --release "--dart-define=UPDATE_PUBLIC_KEY=$UPDATE_PUBLIC_KEY"
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          "$tools" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.allone.allone' versionCode='8' versionName='2.0.0'" "$RUNNER_TEMP/badging"
+          sha256sum "$apk"
+          split -n 2 -d "$apk" staging/apk.part
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: android-for-local-signing-00
+          path: staging/apk.part00
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: android-for-local-signing-01
+          path: staging/apk.part01
+          if-no-files-found: error
+          retention-days: 3
