@@ -1,0 +1,62 @@
+name: Publish verified AllOne 2.0.0
+on:
+  push:
+    branches: [release/publish-2.0.0]
+    paths: ['.github/workflows/publish-2.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency: allone-publish-2
+jobs:
+  publish:
+    if: github.repository == 'yb123654789/AllOne'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch original build by exact artifact IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/50483116134 --jq '.head_sha+":"+ .conclusion')" = 'cbf8e72ab73e700c640373be1455e877b17f8387:success'
+          mkdir stage
+          for id in 17307668801 17307269523 17307354184; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$id.zip"
+          done
+          sha256sum -c artifact-checksums.txt
+          for id in 17307668801 17307269523 17307354184; do unzip -q "$id.zip" -d stage; done
+      - name: Reassemble identical signed files and verify
+        run: |
+          set -euo pipefail
+          python3 assemble.py
+          node verify.cjs publish tool/update-public.txt
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose publish/AllOne-v2.0.0.apk
+          test "$(ls -1 publish | wc -l)" = 7
+      - name: Upload draft, compare downloads, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: yb123654789/AllOne
+          TARGET: d09fb116cd101494f978f776921a95c455a576bf
+        run: |
+          set -euo pipefail
+          tag=v2.0.0
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.4.0
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$TARGET" --title "AllOne 2.0.0" --notes-file notes.md --draft
+          fi
+          test "$(gh release view "$tag" --json isDraft,targetCommitish --jq '.isDraft and (.targetCommitish=="d09fb116cd101494f978f776921a95c455a576bf")')" = true
+          if [ "$(gh release view "$tag" --json assets --jq '.assets|length')" = 0 ]; then
+            gh release upload "$tag" publish/*
+          fi
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 7
+          gh release download "$tag" --dir downloaded
+          for f in publish/*; do cmp "$f" "downloaded/$(basename "$f")"; done
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url,isDraft,isPrerelease,tagName
