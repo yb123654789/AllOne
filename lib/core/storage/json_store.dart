@@ -18,73 +18,124 @@ import 'edit_queue.dart';
 class JsonStore {
   final Directory root;
 
-  JsonStore(this.root,{this.useIndex=true});
+  JsonStore(this.root, {this.useIndex = true});
   final bool useIndex;
 
   RecordIndex? _index;
-  final _indexReads=EditQueue();
-  void resetIndex(){_index?.close();_index=null;}
-  void _changed(String path,String? text){
-    final dir=p.posix.dirname(path);
-    if(_index?.ready(dir)!=true || !path.endsWith('.json'))return;
-    try{
-      _index!.put(dir,p.posix.basename(path),text==null?null:jsonDecode(text) as Map<String,dynamic>);
-    }catch(_){resetIndex();}
+  final _indexReads = EditQueue();
+  void resetIndex() {
+    _index?.close();
+    _index = null;
+  }
+
+  void _changed(String path, String? text) {
+    final dir = p.posix.dirname(path);
+    if (_index?.ready(dir) != true || !path.endsWith('.json')) return;
+    try {
+      _index!.put(
+        dir,
+        p.posix.basename(path),
+        text == null ? null : jsonDecode(text) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      resetIndex();
+    }
   }
 
   /// 首次按批建立缓存，以后只替换有变化的行。缓存不可用时回退到源记录。
-  Future<List<Map<String,dynamic>>?> indexed(String dir,{String query='',int limit=-1,int offset=0}) =>
-      !useIndex?Future.value(null):_indexReads.run(()async{
-        try{
-          final index=_index??=RecordIndex();
-          if(!index.ready(dir)){
-            final start=DataTree.revision;
-            index.clear(dir);
-            final names=await listFiles(dir);
-            for(var i=0;i<names.length;i+=8){
-              final batch=names.skip(i).take(8).toList();
-              final rows=await Future.wait(batch.map((name)=>read('$dir/$name')));
-              if(_index!=index)return null;
-              for(var j=0;j<batch.length;j++){
-                if(rows[j]!=null)index.put(dir,batch[j],rows[j]);
+  Future<List<Map<String, dynamic>>?> indexed(
+    String dir, {
+    String query = '',
+    int limit = -1,
+    int offset = 0,
+  }) => !useIndex
+      ? Future.value(null)
+      : _indexReads.run(() async {
+          try {
+            final index = _index ??= RecordIndex();
+            if (!index.ready(dir)) {
+              final start = DataTree.revision;
+              index.clear(dir);
+              final names = await listFiles(dir);
+              for (var i = 0; i < names.length; i += 8) {
+                final batch = names.skip(i).take(8).toList();
+                final rows = await Future.wait(
+                  batch.map((name) => read('$dir/$name')),
+                );
+                if (_index != index) return null;
+                for (var j = 0; j < batch.length; j++) {
+                  if (rows[j] != null) index.put(dir, batch[j], rows[j]);
+                }
               }
+              if (start != DataTree.revision || _index != index) return null;
+              index.markReady(dir);
             }
-            if(start!=DataTree.revision||_index!=index)return null;
-            index.markReady(dir);
+            return index.query(dir, query: query, limit: limit, offset: offset);
+          } catch (_) {
+            resetIndex();
+            return null;
           }
-          return index.query(dir,query:query,limit:limit,offset:offset);
-        }catch(_){resetIndex();return null;}
-      });
+        });
 
-  Future<Map<String,Map<String,int>>> dates(String dir,String from,String through)async{
-    await indexed(dir,limit:0);
-    if(_index?.ready(dir)==true){
-      try{return _index!.dates(dir,from,through);}catch(_){resetIndex();}
+  Future<Map<String, Map<String, int>>> dates(
+    String dir,
+    String from,
+    String through,
+  ) async {
+    await indexed(dir, limit: 0);
+    if (_index?.ready(dir) == true) {
+      try {
+        return _index!.dates(dir, from, through);
+      } catch (_) {
+        resetIndex();
+      }
     }
-    final result=<String,Map<String,int>>{};
-    for(final name in await listFiles(dir)){
-      final map=await read('$dir/$name');
-      if(map==null)continue;
-      result[name]={for(final e in map.entries)
-        if(e.value is num && e.key.compareTo(from)>=0 && e.key.compareTo(through)<=0)
-          e.key:(e.value as num).toInt()};
+    final result = <String, Map<String, int>>{};
+    for (final name in await listFiles(dir)) {
+      final map = await read('$dir/$name');
+      if (map == null) continue;
+      result[name] = {
+        for (final e in map.entries)
+          if (e.value is num &&
+              e.key.compareTo(from) >= 0 &&
+              e.key.compareTo(through) <= 0)
+            e.key: (e.value as num).toInt(),
+      };
     }
     return result;
   }
 
-  Stream<T> indexedObjects<T>(String dir,T Function(Map<String,dynamic>) decode,{String query=''}) async*{
-    final rows=await indexed(dir,query:query);
-    if(rows==null){yield* scanObjects(dir,decode);return;}
-    for(final row in rows){
-      try{yield decode(row);}on TypeError{continue;}on FormatException{continue;}
+  Stream<T> indexedObjects<T>(
+    String dir,
+    T Function(Map<String, dynamic>) decode, {
+    String query = '',
+  }) async* {
+    final rows = await indexed(dir, query: query);
+    if (rows == null) {
+      yield* scanObjects(dir, decode);
+      return;
+    }
+    for (final row in rows) {
+      try {
+        yield decode(row);
+      } on TypeError {
+        continue;
+      } on FormatException {
+        continue;
+      }
     }
   }
 
-
   String _path(String relative) {
     final parts = relative.replaceAll('\\', '/').split('/');
-    if (parts.any((part) => part.isEmpty || part == '.' || part == '..' ||
-        part.contains(':') || part.contains('\x00'))) {
+    if (parts.any(
+      (part) =>
+          part.isEmpty ||
+          part == '.' ||
+          part == '..' ||
+          part.contains(':') ||
+          part.contains('\x00'),
+    )) {
       throw const FormatException('无效的数据路径');
     }
     return p.joinAll([root.path, ...parts]);
@@ -167,7 +218,10 @@ class JsonStore {
 
   /// 原子写入 JSON 文件（自动创建父目录）。
   Future<void> write(String relativePath, Map<String, dynamic> json) async {
-    await writeText(relativePath, const JsonEncoder.withIndent('  ').convert(json));
+    await writeText(
+      relativePath,
+      const JsonEncoder.withIndent('  ').convert(json),
+    );
   }
 
   /// 原子写入 JSON 数组文件。
@@ -175,14 +229,19 @@ class JsonStore {
     String relativePath,
     List<Map<String, dynamic>> json,
   ) async {
-    await writeText(relativePath, const JsonEncoder.withIndent('  ').convert(json));
+    await writeText(
+      relativePath,
+      const JsonEncoder.withIndent('  ').convert(json),
+    );
   }
 
   /// 覆盖写入原始文本（用于导出通用格式）。
   Future<void> writeText(String relativePath, String content) {
     final file = File(_path(relativePath));
-    return Vault.write(file,utf8.encode(content))
-        .then((_) { DataTree.revision++; _changed(relativePath,content); });
+    return Vault.write(file, utf8.encode(content)).then((_) {
+      DataTree.revision++;
+      _changed(relativePath, content);
+    });
   }
 
   Future<String?> readText(String relativePath) async {
@@ -198,7 +257,7 @@ class JsonStore {
   Future<void> delete(String relativePath) async {
     final file = File(_path(relativePath));
     await deleteInOrder(file);
-    _changed(relativePath,null);
+    _changed(relativePath, null);
     DataTree.revision++;
   }
 
@@ -208,7 +267,7 @@ class JsonStore {
   /// 与 [write] 一样先写 `.tmp` 再替换，避免写一半留下坏文件。
   Future<void> writeBytes(String relativePath, List<int> bytes) async {
     final file = File(_path(relativePath));
-    await Vault.write(file,bytes);
+    await Vault.write(file, bytes);
     DataTree.revision++;
   }
 
@@ -233,7 +292,7 @@ class JsonStore {
     await for (final e in dir.list(followLinks: false)) {
       if (e is File && p.basename(e.path).startsWith(prefix)) {
         await deleteInOrder(e);
-        _changed('$relativeDir/${p.basename(e.path)}',null);
+        _changed('$relativeDir/${p.basename(e.path)}', null);
         DataTree.revision++;
         removed++;
       }

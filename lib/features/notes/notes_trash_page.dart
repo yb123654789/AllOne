@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme.dart';
@@ -69,7 +70,11 @@ class NotesTrashPage extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    final n = await ref.read(noteTopicListProvider.notifier).purgeTrash();
+    if (!context.mounted) return;
+    var n = 0;
+    if (!await tryDelete(context, () async {
+      n = await ref.read(noteTopicListProvider.notifier).purgeTrash();
+    })) return;
     if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('已彻底删除 $n 个主题')));
@@ -151,6 +156,7 @@ class _TrashCard extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    await ref.read(noteTopicListProvider.notifier).purge(topic.id);
+    if (!context.mounted) return;
+    if (!await tryDelete(context, () => ref.read(noteTopicListProvider.notifier).purge(topic.id))) return;
   }
 }

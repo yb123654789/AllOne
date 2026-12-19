@@ -25,12 +25,16 @@ Future<T> inFileOrder<T>(File file, Future<T> Function() action) async {
 
 /// Windows 的索引器等外部进程可能短暂占用文件。只重试共享冲突。
 Future<void> _retrySharing(Future<void> Function() operation) async {
-  for (var attempt = 0;; attempt++) {
+  for (var attempt = 0; ; attempt++) {
     try {
       await operation();
       return;
     } on FileSystemException catch (error) {
-      if (!Platform.isWindows || attempt >= 5 || !const <int>{32, 33}.contains(error.osError?.errorCode)) rethrow;
+      if (!Platform.isWindows ||
+          attempt >= 5 ||
+          !const <int>{32, 33}.contains(error.osError?.errorCode)) {
+        rethrow;
+      }
       await Future<void>.delayed(Duration(milliseconds: 20 << attempt));
     }
   }
@@ -40,7 +44,9 @@ Future<void> _retrySharing(Future<void> Function() operation) async {
 Future<void> writeAtomic(File target, Future<void> Function(File) write) =>
     inFileOrder(target, () async {
       await target.parent.create(recursive: true);
-      final tmp = File(p.join(target.parent.path, 'allone.${const Uuid().v4()}.tmp'));
+      final tmp = File(
+        p.join(target.parent.path, 'allone.${const Uuid().v4()}.tmp'),
+      );
       try {
         await write(tmp);
         await _retrySharing(() => tmp.rename(target.path));

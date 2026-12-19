@@ -23,10 +23,20 @@ class DataTree {
   static String safeName(String raw) {
     final path = raw.replaceAll('\\', '/');
     final parts = path.split('/');
-    if (parts.any((s) => s.isEmpty || s == '.' || s == '..' ||
-        s.endsWith(' ') || s.endsWith('.') || s.contains(':') ||
-        s.contains('\x00') || RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
-          caseSensitive: false).hasMatch(s))) {
+    if (parts.any(
+      (s) =>
+          s.isEmpty ||
+          s == '.' ||
+          s == '..' ||
+          s.endsWith(' ') ||
+          s.endsWith('.') ||
+          s.contains(':') ||
+          s.contains('\x00') ||
+          RegExp(
+            r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+            caseSensitive: false,
+          ).hasMatch(s),
+    )) {
       throw const FormatException('文件名无效，已停止导入');
     }
     return path;
@@ -40,10 +50,14 @@ class DataTree {
     await for (final e in source.list(recursive: true, followLinks: false)) {
       if (e is Link) throw const FormatException('数据目录中存在链接，已停止切换');
       if (e is! File) continue;
-      final dest = File(p.join(target.path, p.relative(e.path,from: source.path)));
-      await dest.parent.create(recursive:true);
+      final dest = File(
+        p.join(target.path, p.relative(e.path, from: source.path)),
+      );
+      await dest.parent.create(recursive: true);
       await e.copy(dest.path);
-      if (await hash(e) != await hash(dest)) throw const FormatException('数据副本校验未通过');
+      if (await hash(e) != await hash(dest)) {
+        throw const FormatException('数据副本校验未通过');
+      }
     }
   }
 
@@ -57,15 +71,17 @@ class DataTree {
       }
     }
     if (await stage.exists()) await stage.delete(recursive: true);
-    await root.create(recursive:true);
+    await root.create(recursive: true);
   }
 
-  Future<void> change(Future<void> Function(Directory) apply,
-      {bool preserve = true}) => _queue.run(() async {
+  Future<void> change(
+    Future<void> Function(Directory) apply, {
+    bool preserve = true,
+  }) => _queue.run(() async {
     await recover();
     final start = revision;
     try {
-      await Space.check(root,await Space.size(root));
+      await Space.check(root, await Space.size(root));
       if (preserve) {
         await copy(root, stage);
       } else {
@@ -82,24 +98,25 @@ class DataTree {
       }
       revision++;
       try {
-        await previous.delete(recursive:true);
+        await previous.delete(recursive: true);
       } on FileSystemException {
         // 新目录已生效，退出后下次启动再次清理。
       }
     } finally {
-      if (await stage.exists()) await stage.delete(recursive:true);
+      if (await stage.exists()) await stage.delete(recursive: true);
     }
   });
 
   Future<Directory> checkpoint() => _queue.run(() async {
     final start = revision;
     await recovery.create(recursive: true);
-    await Space.check(root,await Space.size(root));
+    await Space.check(root, await Space.size(root));
     final work = await recovery.createTemp('.partial-');
     try {
       await copy(root, work);
       if (start != revision) throw StateError('数据正在变化，请重试');
-      final name = 'v$schema-${DateTime.now().millisecondsSinceEpoch}-${const Uuid().v4()}';
+      final name =
+          'v$schema-${DateTime.now().millisecondsSinceEpoch}-${const Uuid().v4()}';
       return await work.rename(p.join(recovery.path, name));
     } finally {
       if (await work.exists()) await work.delete(recursive: true);
@@ -117,6 +134,9 @@ class DataTree {
     if (version == schema) return;
     if (version != 1) throw const FormatException('不支持的数据版本，请保留数据并检查更新');
     if (!await root.list().isEmpty) await checkpoint();
-    await writeAtomic(marker, (f) => f.writeAsString(jsonEncode({'version':schema}), flush:true));
+    await writeAtomic(
+      marker,
+      (f) => f.writeAsString(jsonEncode({'version': schema}), flush: true),
+    );
   }
 }

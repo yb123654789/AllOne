@@ -8,7 +8,9 @@ import '../storage/app_paths.dart';
 import '../storage/data_tree.dart';
 import '../storage/space.dart';
 import '../storage/vault.dart';
+
 import 'package:uuid/uuid.dart';
+
 import '../storage/atomic_file.dart';
 
 /// 备份选项：用于减小备份体积。
@@ -102,7 +104,12 @@ class BackupService {
     String two(int n) => n.toString().padLeft(2, '0');
     final stamp =
         '${ts.year}${two(ts.month)}${two(ts.day)}_${two(ts.hour)}${two(ts.minute)}';
-    final zipPath = output?.path ?? p.join(root.parent.path, 'AllOne_backup_${stamp}_${const Uuid().v4()}.zip');
+    final zipPath =
+        output?.path ??
+        p.join(
+          root.parent.path,
+          'AllOne_backup_${stamp}_${const Uuid().v4()}.zip',
+        );
 
     // 需要排除的回收站条目 id（用于跳过其 JSON 与整个附件目录）
     final trashIds = options.excludeTrash
@@ -111,38 +118,43 @@ class BackupService {
 
     final start = DataTree.revision;
     await writeAtomic(File(zipPath), (tmp) async {
-    final encoder = ZipFileEncoder();
-    encoder.create(tmp.path);
-    try {
-      await for (final entity in root.list(recursive: true, followLinks: false)) {
-        if (entity is! File) continue;
-        if (isBackupTempArtifact(entity.path)) continue;
-        if (p.basename(entity.path) == '.schema') continue;
-        final rel = p
-            .relative(entity.path, from: root.path)
-            .replaceAll('\\', '/');
+      final encoder = ZipFileEncoder();
+      encoder.create(tmp.path);
+      try {
+        await for (final entity in root.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is! File) continue;
+          if (isBackupTempArtifact(entity.path)) continue;
+          if (p.basename(entity.path) == '.schema') continue;
+          final rel = p
+              .relative(entity.path, from: root.path)
+              .replaceAll('\\', '/');
 
-        if(include==null ? rel.startsWith('.sync/') : !include(rel))continue;
-        // 1) 排除回收站条目（JSON 文件 + 同 id 的附件目录）
-        if (trashIds.isNotEmpty && _isUnderTrashItem(rel, trashIds)) {
-          continue;
+          if (include == null ? rel.startsWith('.sync/') : !include(rel)) {
+            continue;
+          }
+          // 1) 排除回收站条目（JSON 文件 + 同 id 的附件目录）
+          if (trashIds.isNotEmpty && _isUnderTrashItem(rel, trashIds)) {
+            continue;
+          }
+
+          // 2) 按时间排除旧附件
+          final cutoff = options.mediaModifiedAfter;
+          if (cutoff != null && _isMediaPath(rel)) {
+            final d = mediaDateFromName(rel);
+            // 解析不出时间的一律保留，宁可备份大一点也不要漏数据
+            if (d != null && d.isBefore(cutoff)) continue;
+          }
+
+          // addFile 内部使用 InputFileStream 分块读取，不会把文件整体读入内存
+          await encoder.addFile(entity, rel);
         }
-
-        // 2) 按时间排除旧附件
-        final cutoff = options.mediaModifiedAfter;
-        if (cutoff != null && _isMediaPath(rel)) {
-          final d = mediaDateFromName(rel);
-          // 解析不出时间的一律保留，宁可备份大一点也不要漏数据
-          if (d != null && d.isBefore(cutoff)) continue;
-        }
-
-        // addFile 内部使用 InputFileStream 分块读取，不会把文件整体读入内存
-        await encoder.addFile(entity, rel);
+      } finally {
+        await encoder.close();
       }
-    } finally {
-      await encoder.close();
-    }
-    if (start != DataTree.revision) throw StateError('数据正在变化，请重新备份');
+      if (start != DataTree.revision) throw StateError('数据正在变化，请重新备份');
     });
     return zipPath;
   }
@@ -163,40 +175,59 @@ class BackupService {
   static bool _isMediaPath(String rel) => rel.contains('/media/');
 
   /// 整份解压到同盘副本，全部成功后才切换。增量包中未包含的附件继续保留。
-  static Future<void> restoreFromZip(String zipPath, {Directory? destination, String? password}) async {
+  static Future<void> restoreFromZip(
+    String zipPath, {
+    Directory? destination,
+    String? password,
+  }) async {
     final root = destination ?? await AppPaths.dataRoot();
     final inbox = await root.parent.createTemp('.allone-import-');
     try {
-      await unpack(zipPath,inbox);
-      if(await Directory(p.join(inbox.path,'.sync')).exists())throw const FormatException('请从「双端同步」导入同步包');
-      final encrypted = File(p.join(inbox.path,Vault.marker));
-      final from = await encrypted.exists() ? await Vault.unlock(inbox,password??'') : null;
+      await unpack(zipPath, inbox);
+      if (await Directory(p.join(inbox.path, '.sync')).exists()) {
+        throw const FormatException('请从「双端同步」导入同步包');
+      }
+      final encrypted = File(p.join(inbox.path, Vault.marker));
+      final from = await encrypted.exists()
+          ? await Vault.unlock(inbox, password ?? '')
+          : null;
       final to = Vault.home?.path == root.path ? Vault.current : null;
-      await Space.check(root,await Space.size(root)+await Space.size(inbox));
+      await Space.check(root, await Space.size(root) + await Space.size(inbox));
       await DataTree(root).change((stage) async {
-        await for(final f in inbox.list(recursive:true,followLinks:false)){
-          if(f is! File) continue;
-          final name=Vault.relative(f,inbox);
-          if(name==Vault.marker) continue;
-          final out=File(p.join(stage.path,name));
-          await transfer(f,out,name,from,to);
+        await for (final f in inbox.list(recursive: true, followLinks: false)) {
+          if (f is! File) continue;
+          final name = Vault.relative(f, inbox);
+          if (name == Vault.marker) continue;
+          final out = File(p.join(stage.path, name));
+          await transfer(f, out, name, from, to);
         }
       });
     } finally {
-      await inbox.delete(recursive:true);
+      await inbox.delete(recursive: true);
     }
   }
 
-  static Future<void> transfer(File f,File out,String name,Vault? from,Vault? to) async {
-    final protect=Vault.protected(name);
-    Stream<List<int>> contents()=>from!=null && protect ? from.open(f,name) : f.openRead();
+  static Future<void> transfer(
+    File f,
+    File out,
+    String name,
+    Vault? from,
+    Vault? to,
+  ) async {
+    final protect = Vault.protected(name);
+    Stream<List<int>> contents() =>
+        from != null && protect ? from.open(f, name) : f.openRead();
     if (name.endsWith('.json') && !name.contains('/media/')) {
-      final decoded = jsonDecode(await contents().transform(utf8.decoder).join());
-      if(decoded is! Map && decoded is! List) throw const FormatException('备份中含无效记录');
+      final decoded = jsonDecode(
+        await contents().transform(utf8.decoder).join(),
+      );
+      if (decoded is! Map && decoded is! List) {
+        throw const FormatException('备份中含无效记录');
+      }
     }
-    await writeAtomic(out,(tmp) async {
-      if(to!=null && protect) {
-        await to.seal(contents(),tmp,name);
+    await writeAtomic(out, (tmp) async {
+      if (to != null && protect) {
+        await to.seal(contents(), tmp, name);
       } else {
         await contents().pipe(tmp.openWrite());
       }
@@ -207,8 +238,8 @@ class BackupService {
     final input = InputFileStream(zipPath);
     try {
       final archive = ZipDecoder().decodeBuffer(input);
-      final expected=archive.fold<int>(0,(sum,file)=>sum+file.size);
-      await Space.check(stage,expected);
+      final expected = archive.fold<int>(0, (sum, file) => sum + file.size);
+      await Space.check(stage, expected);
       final seen = <String>{};
       for (final file in archive) {
         if (file.isSymbolicLink) throw const FormatException('备份不得含链接');
@@ -218,7 +249,7 @@ class BackupService {
           throw const FormatException('备份路径冲突');
         }
         final out = File(p.join(stage.path, rel));
-        await writeAtomic(out,(tmp)=>_extract(file,tmp));
+        await writeAtomic(out, (tmp) => _extract(file, tmp));
       }
       if (seen.isEmpty) throw const FormatException('备份为空');
     } finally {

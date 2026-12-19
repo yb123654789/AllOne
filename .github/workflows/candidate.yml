@@ -43,7 +43,7 @@ jobs:
           flutter-version: '3.47.1'
           cache: true
       - run: flutter pub get
-      - run: bash tool/check_legacy.sh
+      - run: LEGACY_COPY="$RUNNER_TEMP/legacy.apk" bash tool/check_legacy.sh
       - name: 临时密钥构建与轮换演练，不发布安装包
         run: |
           set -euo pipefail
@@ -57,5 +57,20 @@ jobs:
           export NEW_CERT_SHA256=$(cat "$SIGN_DIR/new.hash")
           printf 'storeFile=%s\nstorePassword=ephemeral\nkeyAlias=demo\nkeyPassword=ephemeral\n' "$SIGN_DIR/new.jks" > android/key.properties
           sed -i 's/compileSdk 34/compileSdk 36/' "$HOME"/.pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" sign --ks "$SIGN_DIR/old.jks" --ks-key-alias demo --ks-pass env:OLD_PASS --out "$RUNNER_TEMP/legacy-test.apk" "$RUNNER_TEMP/legacy.apk"
           flutter build apk --release
           bash tool/sign_android.sh build/app/outputs/flutter-apk/app-release.apk
+      - name: 配置临时模拟器
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Android 16 临时签名覆盖安装测试
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash tool/upgrade_android.sh

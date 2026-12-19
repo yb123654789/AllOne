@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../core/backup/data_actions.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -42,7 +43,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _loadInfo() async {
     final root = await AppPaths.dataRoot();
     final bytes = await BackupService.dataSizeBytes();
-    if(!mounted) return;
+    if (!mounted) return;
     setState(() {
       _dataDir = root.path;
       _sizeText = _fmtSize(bytes);
@@ -116,14 +117,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Future<void> _export() => exportData(context,ref);
+  Future<void> _export() => exportData(context, ref);
   Future<void> _restore() async {
-    await restoreData(context,ref);
-    if(mounted) await _loadInfo();
+    await restoreData(context, ref);
+    if (mounted) await _loadInfo();
   }
 
   Future<void> _exportText() async {
-    if(!await confirmPlain(context) || !mounted) return;
+    if (!await confirmPlain(context) || !mounted) return;
     setState(() => _busy = true);
     try {
       final zipPath = await TextExporter.exportText(ref);
@@ -296,9 +297,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     color: AppTheme.danger,
                   ),
                   title: const Text('从备份恢复'),
-                  subtitle: const Text('选择之前导出的 zip，覆盖当前数据'),
+                  subtitle: const Text('从 ZIP 合并恢复，同名文件会被替换'),
                   onTap: _busy ? null : _restore,
                 ),
+                const RecoveryTile(),
                 const VaultTile(),
                 const SyncTile(),
               ],

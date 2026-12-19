@@ -1,5 +1,6 @@
 import '../../core/storage/edit_queue.dart';
 import '../../core/storage/json_store.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/storage_providers.dart';
@@ -34,12 +35,12 @@ class AccountListNotifier extends AsyncNotifier<List<LedgerAccount>> {
     final store = await ref.read(jsonStoreProvider.future);
     // 账户删除失败时保留所有关联流水。
     await store.delete('$_dir/$id.json');
-    try{
-      const dir=TransactionListNotifier._dir;
-      for(final name in await store.listFiles(dir)){
-        if(_accountOf(name)==id)await store.delete('$dir/$name');
+    try {
+      const dir = TransactionListNotifier._dir;
+      for (final name in await store.listFiles(dir)) {
+        if (_accountOf(name) == id) await store.delete('$dir/$name');
       }
-    }finally{
+    } finally {
       ref.invalidate(_monthTotals);
       ref.invalidateSelf();
     }
@@ -56,11 +57,11 @@ class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
     final store = await ref.watch(jsonStoreProvider.future);
     final accounts = await ref.watch(accountListProvider.future);
     final all = <Transaction>[];
-    final ids=accounts.map((a)=>a.id).toSet();
-    for(final name in await store.listFiles(_dir)){
-      if(!ids.contains(_accountOf(name)))continue;
-      final month=await _readMonth(store,name);
-      if(month!=null)all.addAll(month.records);
+    final ids = accounts.map((a) => a.id).toSet();
+    for (final name in await store.listFiles(_dir)) {
+      if (!ids.contains(_accountOf(name))) continue;
+      final month = await _readMonth(store, name);
+      if (month != null) all.addAll(month.records);
     }
     all.sort((a, b) => b.date.compareTo(a.date));
     return all;
@@ -94,37 +95,34 @@ class TransactionListNotifier extends AsyncNotifier<List<Transaction>> {
     ref.invalidateSelf();
   });
 
-  Future<void> deleteTransaction(
-    String id,
-    String accountId,
-    String date,
-  ) => _queue.run(() async {
-    final store = await ref.read(jsonStoreProvider.future);
-    final month = date.length >= 7 ? date.substring(0, 7) : date;
-    final path = '$_dir/${accountId}_$month.json';
-    final existing = await store.readForEdit(path);
-    if (existing != null && existing['records'] is! List) {
-      throw const FormatException('账本损坏，已停止写入');
-    }
-    if (existing == null) return;
-    final m = MonthlyRecords.fromJson(existing);
-    final remaining = m.records.where((r) => r.id != id).toList();
-    if (remaining.isEmpty) {
-      await store.delete(path);
-    } else {
-      await store.write(
-        path,
-        MonthlyRecords(
-          accountId: accountId,
-          month: month,
-          records: remaining,
-        ).toJson(),
-      );
-    }
-    ref.read(_monthTotals).remove(path);
-    ref.invalidate(ledgerPeriodProvider);
-    ref.invalidateSelf();
-  });
+  Future<void> deleteTransaction(String id, String accountId, String date) =>
+      _queue.run(() async {
+        final store = await ref.read(jsonStoreProvider.future);
+        final month = date.length >= 7 ? date.substring(0, 7) : date;
+        final path = '$_dir/${accountId}_$month.json';
+        final existing = await store.readForEdit(path);
+        if (existing != null && existing['records'] is! List) {
+          throw const FormatException('账本损坏，已停止写入');
+        }
+        if (existing == null) return;
+        final m = MonthlyRecords.fromJson(existing);
+        final remaining = m.records.where((r) => r.id != id).toList();
+        if (remaining.isEmpty) {
+          await store.delete(path);
+        } else {
+          await store.write(
+            path,
+            MonthlyRecords(
+              accountId: accountId,
+              month: month,
+              records: remaining,
+            ).toJson(),
+          );
+        }
+        ref.read(_monthTotals).remove(path);
+        ref.invalidate(ledgerPeriodProvider);
+        ref.invalidateSelf();
+      });
 }
 
 final accountListProvider =
@@ -159,48 +157,53 @@ final ledgerSettingsProvider =
       LedgerSettingsNotifier.new,
     );
 
-String? _accountOf(String name)=>RegExp(r'^(.+)_[0-9]{4}-[0-9]{2}\.json$').firstMatch(name)?.group(1);
-Future<MonthlyRecords?> _readMonth(JsonStore store,String name) async{
-  final json=await store.read('ledger/transactions/$name');
-  if(json==null)return null;
+String? _accountOf(String name) =>
+    RegExp(r'^(.+)_[0-9]{4}-[0-9]{2}\.json$').firstMatch(name)?.group(1);
+Future<MonthlyRecords?> _readMonth(JsonStore store, String name) async {
+  final json = await store.read('ledger/transactions/$name');
+  if (json == null) return null;
   return MonthlyRecords.fromJson(json);
 }
 
 class LedgerPeriod {
-  final records=<Transaction>[];
-  final net=<String,double>{};
-  final count=<String,int>{};
+  final records = <Transaction>[];
+  final net = <String, double>{};
+  final count = <String, int>{};
 }
 
-typedef _Total=({double net,int count});
-final _monthTotals=Provider<Map<String,_Total>>((ref){
+typedef _Total = ({double net, int count});
+final _monthTotals = Provider<Map<String, _Total>>((ref) {
   ref.watch(jsonStoreProvider);
   return {};
 });
 
 /// 仅当前期间保留明细，其余月份只缓存净额和笔数。写入后按路径失效。
-final ledgerPeriodProvider=FutureProvider.autoDispose.family<LedgerPeriod,String>((ref,period)async{
-  final totals=ref.watch(_monthTotals);
-  final accounts=ref.watch(accountListProvider.future);
-  final store=await ref.watch(jsonStoreProvider.future);
-  final ids=(await accounts).map((a)=>a.id).toSet();
-  final result=LedgerPeriod();
-  for(final name in await store.listFiles('ledger/transactions')){
-    final id=_accountOf(name);
-    if(id==null||!ids.contains(id))continue;
-    final path='ledger/transactions/$name';
-    final visible=name.startsWith('${id}_$period');
-    var total=totals[path];
-    if(visible||total==null){
-      final month=await _readMonth(store,name);
-      if(month==null)continue;
-      if(visible)result.records.addAll(month.records);
-      final net=month.records.fold<double>(0,(n,t)=>n+(t.type==TxType.income?t.amount:-t.amount));
-      total=totals[path]=(net:net,count:month.records.length);
-    }
-    result.net[id]=(result.net[id]??0)+total.net;
-    result.count[id]=(result.count[id]??0)+total.count;
-  }
-  result.records.sort((a,b)=>b.date.compareTo(a.date));
-  return result;
-});
+final ledgerPeriodProvider = FutureProvider.autoDispose
+    .family<LedgerPeriod, String>((ref, period) async {
+      final totals = ref.watch(_monthTotals);
+      final accounts = ref.watch(accountListProvider.future);
+      final store = await ref.watch(jsonStoreProvider.future);
+      final ids = (await accounts).map((a) => a.id).toSet();
+      final result = LedgerPeriod();
+      for (final name in await store.listFiles('ledger/transactions')) {
+        final id = _accountOf(name);
+        if (id == null || !ids.contains(id)) continue;
+        final path = 'ledger/transactions/$name';
+        final visible = name.startsWith('${id}_$period');
+        var total = totals[path];
+        if (visible || total == null) {
+          final month = await _readMonth(store, name);
+          if (month == null) continue;
+          if (visible) result.records.addAll(month.records);
+          final net = month.records.fold<double>(
+            0,
+            (n, t) => n + (t.type == TxType.income ? t.amount : -t.amount),
+          );
+          total = totals[path] = (net: net, count: month.records.length);
+        }
+        result.net[id] = (result.net[id] ?? 0) + total.net;
+        result.count[id] = (result.count[id] ?? 0) + total.count;
+      }
+      result.records.sort((a, b) => b.date.compareTo(a.date));
+      return result;
+    });

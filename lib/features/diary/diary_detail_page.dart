@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path/path.dart' as p;
@@ -266,7 +267,8 @@ class DiaryDetailPage extends ConsumerWidget {
       ),
     );
     if (ok == true) {
-      await ref.read(diaryListProvider.notifier).deleteEntry(entry.id);
+      if (!context.mounted) return;
+      if (!await tryDelete(context, () => ref.read(diaryListProvider.notifier).deleteEntry(entry.id))) return;
       if (context.mounted) Navigator.pop(context);
     }
   }

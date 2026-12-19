@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/common.dart';
@@ -540,7 +541,8 @@ class _HabitPageState extends ConsumerState<HabitPage> {
         ),
       );
       if (ok == true) {
-        await ref.read(habitListProvider.notifier).deleteHabit(h.id);
+        if (!context.mounted) return;
+        if (!await tryDelete(context, () => ref.read(habitListProvider.notifier).deleteHabit(h.id))) return;
       }
     }
   }

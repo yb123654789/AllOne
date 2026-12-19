@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../core/backup/data_actions.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -50,7 +51,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   Future<void> _loadInfo() async {
     final root = await AppPaths.dataRoot();
     final bytes = await BackupService.dataSizeBytes();
-    if(!mounted) return;
+    if (!mounted) return;
     setState(() {
       _dataDir = root.path;
       _sizeText = _fmtSize(bytes);
@@ -67,14 +68,14 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   }
 
   /// 一键导出：打包全部数据为 zip 并分享（可存 U 盘）
-  Future<void> _export() => exportData(context,ref);
+  Future<void> _export() => exportData(context, ref);
   Future<void> _restore() async {
-    await restoreData(context,ref);
-    if(mounted) await _loadInfo();
+    await restoreData(context, ref);
+    if (mounted) await _loadInfo();
   }
 
   Future<void> _exportText() async {
-    if(!await confirmPlain(context) || !mounted) return;
+    if (!await confirmPlain(context) || !mounted) return;
     setState(() => _busy = true);
     try {
       final zipPath = await TextExporter.exportText(ref);
@@ -93,7 +94,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
 
   /// 导出全部笔记（合并成一份 Markdown 后分享）
   Future<void> _exportNotes() async {
-    if(!await confirmPlain(context) || !mounted) return;
+    if (!await confirmPlain(context) || !mounted) return;
     setState(() => _busy = true);
     try {
       await NotesExporter.exportAll(ref);
@@ -265,9 +266,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     color: AppTheme.primary,
                   ),
                   title: const Text('导出全部笔记'),
-                  subtitle: const Text(
-                    '每个主题一份 Markdown（含年月时间线），方便外发 / 归档',
-                  ),
+                  subtitle: const Text('每个主题一份 Markdown（含年月时间线），方便外发 / 归档'),
                   onTap: _busy ? null : _exportNotes,
                 ),
                 const Divider(),
@@ -298,9 +297,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     color: AppTheme.danger,
                   ),
                   title: const Text('从备份导入'),
-                  subtitle: const Text('选择之前导出的 zip，覆盖当前数据'),
+                  subtitle: const Text('从 ZIP 合并恢复，同名文件会被替换'),
                   onTap: _busy ? null : _restore,
                 ),
+                const RecoveryTile(),
                 const VaultTile(),
                 const SyncTile(),
               ],
@@ -392,9 +392,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   subtitle: const Text('建学期（填起止日期）+ 编辑作息表（第几节几点）'),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (_) => const TermManagePage(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const TermManagePage()),
                   ),
                 ),
                 ListTile(
@@ -406,9 +404,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   subtitle: const Text('选星期、第几节、上哪些周就行，不用手填时间'),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (_) => const CourseEditPage(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const CourseEditPage()),
                   ),
                 ),
                 ListTile(
@@ -420,9 +416,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   subtitle: const Text('查看全部课程与时段（点进去可修改）'),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (_) => const CourseStatsPage(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const CourseStatsPage()),
                   ),
                 ),
               ],

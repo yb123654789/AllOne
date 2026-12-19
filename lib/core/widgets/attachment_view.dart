@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import '../storage/vault.dart';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -64,7 +65,12 @@ String mediaDisplayName(MediaAttachment m) {
 File? resolveMediaFile(MediaAttachment m, String? mediaDir) {
   final name = m.file;
   if (name != null && name.isNotEmpty && mediaDir != null) {
-    if (p.basename(name)!=name || name.contains('\\') || name.contains(':') || name=='..') return null;
+    if (p.basename(name) != name ||
+        name.contains('\\') ||
+        name.contains(':') ||
+        name == '..') {
+      return null;
+    }
     return File(p.join(mediaDir, name));
   }
   final ext = m.external;
@@ -102,7 +108,8 @@ class AttachmentTile extends StatelessWidget {
     final file = resolveMediaFile(media, mediaDir);
     final exists = file != null && file.existsSync();
     // 路径本来算不出来（新条目）还是算出来了但文件不在，提示语不同
-    final unknown = media.file != null && media.file!.isNotEmpty && file == null;
+    final unknown =
+        media.file != null && media.file!.isNotEmpty && file == null;
     final missing = file != null && !exists;
 
     final subtitleParts = <String>[
@@ -143,7 +150,10 @@ class AttachmentTile extends StatelessWidget {
           if (onDelete != null)
             IconButton(
               tooltip: '移除',
-              icon: const Icon(Icons.delete_outline, color: AppTheme.textSecondary),
+              icon: const Icon(
+                Icons.delete_outline,
+                color: AppTheme.textSecondary,
+              ),
               onPressed: onDelete,
             ),
         ],
@@ -154,7 +164,7 @@ class AttachmentTile extends StatelessWidget {
   /// 照片直接显示缩略图（一眼能看出是哪张，不用先点开）
   Widget _leading(File? file, bool exists) {
     if (media.type == MediaType.photo && file != null && exists) {
-      if (Vault.forFile(file)!=null) return const Icon(Icons.lock_outline);
+      if (Vault.forFile(file) != null) return const Icon(Icons.lock_outline);
       return Padding(
         padding: const EdgeInsets.only(right: 8),
         child: ClipRRect(
@@ -171,7 +181,9 @@ class AttachmentTile extends StatelessWidget {
         ),
       );
     }
-    final color = (file != null && !exists) ? AppTheme.danger : AppTheme.primary;
+    final color = (file != null && !exists)
+        ? AppTheme.danger
+        : AppTheme.primary;
     return Icon(mediaTypeIcon(media.type), color: color);
   }
 
@@ -202,9 +214,11 @@ Future<void> openAttachment(
   final original = resolveMediaFile(media, mediaDir);
   final File? file;
   try {
-    file = original!=null && original.existsSync() ? await Vault.preview(original) : original;
+    file = original != null && original.existsSync()
+        ? await Vault.preview(original)
+        : original;
   } catch (_) {
-    if(context.mounted) _showProblem(context,'无法读取附件',media,original);
+    if (context.mounted) _showProblem(context, '无法读取附件', media, original);
     return;
   }
   if (!context.mounted) return;
@@ -266,9 +280,7 @@ Future<void> _showProblem(
   final path = file?.path ?? media.external ?? '';
   final missing = file != null && !file.existsSync();
   final lines = <String>[
-    missing
-        ? '数据里记录了该附件，但磁盘上找不到这个文件（可能被移动、重命名或删除）。'
-        : '当前平台无法直接打开这个附件。',
+    missing ? '数据里记录了该附件，但磁盘上找不到这个文件（可能被移动、重命名或删除）。' : '当前平台无法直接打开这个附件。',
     if (media.note != null && media.note!.isNotEmpty) '备注：${media.note}',
     if (path.isNotEmpty) '路径：$path',
   ];
@@ -462,7 +474,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage> {
   @override
   Widget build(BuildContext context) {
     final max = _duration.inMilliseconds;
-    final value = _position.inMilliseconds.clamp(0, max <= 0 ? 0 : max).toDouble();
+    final value = _position.inMilliseconds
+        .clamp(0, max <= 0 ? 0 : max)
+        .toDouble();
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -486,9 +500,14 @@ class _AudioPlayerPageState extends State<AudioPlayerPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              formatMediaSize(widget.file.existsSync() ? widget.file.lengthSync() : 0),
+              formatMediaSize(
+                widget.file.existsSync() ? widget.file.lengthSync() : 0,
+              ),
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppTheme.textSecondary,
+              ),
             ),
             const SizedBox(height: 20),
             if (_loading) const Center(child: CircularProgressIndicator()),
@@ -498,7 +517,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage> {
                 decoration: BoxDecoration(
                   color: AppTheme.danger.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppTheme.danger.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: AppTheme.danger.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: SelectableText(
                   _error!,
@@ -508,7 +529,10 @@ class _AudioPlayerPageState extends State<AudioPlayerPage> {
               const SizedBox(height: 8),
               Text(
                 '可尝试用系统默认程序打开这个音频文件。',
-                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
@@ -537,10 +561,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage> {
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
-                icon: Icon(
-                  _playing ? Icons.pause : Icons.play_arrow,
-                  size: 22,
-                ),
+                icon: Icon(_playing ? Icons.pause : Icons.play_arrow, size: 22),
                 label: Text(_playing ? '暂停' : '播放'),
                 onPressed: _toggle,
               ),
@@ -645,14 +666,16 @@ class _MediaThumbStripState extends State<MediaThumbStrip> {
     final size = widget.thumbSize;
     Widget content;
     if (m.type == MediaType.photo && file != null && file.existsSync()) {
-      content = Vault.forFile(file)!=null ? _iconBlock(m.type,size) : Image.file(
-        file,
-        cacheWidth: (size*3).round(),
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => _iconBlock(m.type, size),
-      );
+      content = Vault.forFile(file) != null
+          ? _iconBlock(m.type, size)
+          : Image.file(
+              file,
+              cacheWidth: (size * 3).round(),
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _iconBlock(m.type, size),
+            );
     } else {
       content = _iconBlock(m.type, size);
     }
@@ -704,11 +727,7 @@ class _MediaThumbStripState extends State<MediaThumbStrip> {
 }
 
 /// 添加附件后的即时提示（各编辑页共用）：加了什么、一共几个。
-void showAttachmentAddedToast(
-  BuildContext context,
-  MediaType type,
-  int total,
-) {
+void showAttachmentAddedToast(BuildContext context, MediaType type, int total) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(

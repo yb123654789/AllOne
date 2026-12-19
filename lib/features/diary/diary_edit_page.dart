@@ -1,4 +1,5 @@
-﻿import 'dart:io';
+import 'dart:io';
+
 import '../../core/widgets/draft_editor.dart';
 
 import 'package:flutter/material.dart';
@@ -29,7 +30,8 @@ class DiaryEditPage extends ConsumerStatefulWidget {
   ConsumerState<DiaryEditPage> createState() => _DiaryEditPageState();
 }
 
-class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindingObserver, DraftEditor<DiaryEditPage> {
+class _DiaryEditPageState extends ConsumerState<DiaryEditPage>
+    with WidgetsBindingObserver, DraftEditor<DiaryEditPage> {
   /// 大视频阈值：超过则转外链引用
   static const int largeFileThreshold = 50 * 1024 * 1024;
 
@@ -83,43 +85,52 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
   }
 
   @override
-  Future<void> saveFromKeyboard()=>_save();
+  Future<void> saveFromKeyboard() => _save();
 
   Future<void> _save() async {
     await saveDraft();
   }
 
   @override
-  String get draftPath=>'drafts/diary/${widget.entry?.id??"new"}.json';
+  String get draftPath => 'drafts/diary/${widget.entry?.id ?? "new"}.json';
   @override
-  String get mediaPath=>diaryMediaDir(_entryId);
+  String get mediaPath => diaryMediaDir(_entryId);
   @override
-  List<TextEditingController> get fields=>[_titleCtrl,_plainCtrl];
+  List<TextEditingController> get fields => [_titleCtrl, _plainCtrl];
 
   @override
-  void restoreFields(Map<String,dynamic> data){
-    final e=DiaryEntry.fromJson(data);
-    if(e.id.isEmpty || e.id.contains('/') || e.id.contains('\\') || (widget.entry!=null && widget.entry!.id!=e.id))throw const FormatException('草稿标识异常');
-    _entryId=e.id;
-    _titleCtrl.text=e.title;
-    _plainCtrl.text=e.plainText;
-    _tags..clear()..addAll(e.tags);
-    _media..clear()..addAll(e.media);
-    _locEnabled=e.locationStamp.enabled;
-    _locName=e.locationStamp.name;
-    _locLat=e.locationStamp.lat;
-    _locLng=e.locationStamp.lng;
-    _tsEnabled=e.timeStamp.enabled;
-    _tsNodeDate=DateTime.tryParse(e.timeStamp.nodeDate??'');
-    _tsPinTop=e.timeStamp.pinTop;
+  void restoreFields(Map<String, dynamic> data) {
+    final e = DiaryEntry.fromJson(data);
+    if (e.id.isEmpty ||
+        e.id.contains('/') ||
+        e.id.contains('\\') ||
+        (widget.entry != null && widget.entry!.id != e.id)) {
+      throw const FormatException('草稿标识异常');
+    }
+    _entryId = e.id;
+    _titleCtrl.text = e.title;
+    _plainCtrl.text = e.plainText;
+    _tags
+      ..clear()
+      ..addAll(e.tags);
+    _media
+      ..clear()
+      ..addAll(e.media);
+    _locEnabled = e.locationStamp.enabled;
+    _locName = e.locationStamp.name;
+    _locLat = e.locationStamp.lat;
+    _locLng = e.locationStamp.lng;
+    _tsEnabled = e.timeStamp.enabled;
+    _tsNodeDate = DateTime.tryParse(e.timeStamp.nodeDate ?? '');
+    _tsPinTop = e.timeStamp.pinTop;
   }
 
   @override
-  Map<String,dynamic> snapshot()=>_entry().toJson();
+  Map<String, dynamic> snapshot() => _entry().toJson();
 
   DiaryEntry _entry() {
-    final title=_titleCtrl.text;
-    final plain=_plainCtrl.text;
+    final title = _titleCtrl.text;
+    final plain = _plainCtrl.text;
     final now = DateTime.now();
     return DiaryEntry(
       id: _entryId,
@@ -147,8 +158,12 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
 
   @override
   Future<Object?> commitEntry() async {
-    final raw=_entry();
-    final entry=raw.copyWith(title:raw.title.trim().isEmpty ? raw.plainText.split('\n').first : raw.title.trim());
+    final raw = _entry();
+    final entry = raw.copyWith(
+      title: raw.title.trim().isEmpty
+          ? raw.plainText.split('\n').first
+          : raw.title.trim(),
+    );
     await ref.read(diaryListProvider.notifier).saveEntry(entry);
     return null;
   }
@@ -204,6 +219,7 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
     if (!mounted) return;
     showAttachmentAddedToast(context, type, _media.length);
   }
+
   Future<void> _showLargeVideoDialog() async {
     final pathCtrl = TextEditingController();
     final ok = await showDialog<bool>(
@@ -267,50 +283,55 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    return draftFrame(Scaffold(
-      appBar: AppBar(
-        title: Text(widget.entry == null ? '写日记' : '编辑日记'),
-        actions: [
-          ConstrainedBox(constraints:const BoxConstraints(maxWidth:104),child:draftLabel()),
-          IconButton(
-            onPressed: _save,
-            tooltip: '保存',
-            icon: const Icon(Icons.save_outlined),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: TextField(
-              controller: _titleCtrl,
-              decoration: const InputDecoration(hintText: '标题（留空则取正文首行）'),
+    return draftFrame(
+      Scaffold(
+        appBar: AppBar(
+          title: Text(widget.entry == null ? '写日记' : '编辑日记'),
+          actions: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 104),
+              child: draftLabel(),
             ),
-          ),
-          _buildStampsBar(context),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            IconButton(
+              onPressed: _save,
+              tooltip: '保存',
+              icon: const Icon(Icons.save_outlined),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: TextField(
-                controller: _plainCtrl,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                style: const TextStyle(fontSize: 16, height: 1.6),
-                decoration: const InputDecoration(
-                  hintText: '正文内容（类似 txt），手机 / 电脑键盘皆友好…',
-                  filled: false,
-                  border: InputBorder.none,
+                controller: _titleCtrl,
+                decoration: const InputDecoration(hintText: '标题（留空则取正文首行）'),
+              ),
+            ),
+            _buildStampsBar(context),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  controller: _plainCtrl,
+                  maxLines: null,
+                  expands: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: const TextStyle(fontSize: 16, height: 1.6),
+                  decoration: const InputDecoration(
+                    hintText: '正文内容（类似 txt），手机 / 电脑键盘皆友好…',
+                    filled: false,
+                    border: InputBorder.none,
+                  ),
                 ),
               ),
             ),
-          ),
-          _buildAttachedStrip(),
-          _buildAttachmentBar(),
-        ],
+            _buildAttachedStrip(),
+            _buildAttachmentBar(),
+          ],
+        ),
       ),
-    ));
+    );
   }
 
   /// 三种「戳」+ 标签：横向滚动快捷条
@@ -379,13 +400,16 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
   /// 已添加的附件：添加后立刻在编辑区铺开（公共组件 [MediaThumbStrip]）
   Widget _buildAttachedStrip() {
     final root = ref.read(jsonStoreProvider).valueOrNull?.root.path;
-    final mediaDir = root == null ? null : p.join(root, diaryMediaDir(_entryId));
+    final mediaDir = root == null
+        ? null
+        : p.join(root, diaryMediaDir(_entryId));
     return MediaThumbStrip(
       media: _media,
       mediaDir: mediaDir,
       onRemove: (m) => setState(() => _media.remove(m)),
     );
   }
+
   /// 附件操作栏
   Widget _buildAttachmentBar() {
     return SafeArea(
@@ -744,7 +768,9 @@ class _DiaryEditPageState extends ConsumerState<DiaryEditPage> with WidgetsBindi
   void _showMediaList() {
     // 已保存的附件就在本条目的 media 目录里；整行点一下即可查看 / 播放。
     final root = ref.read(jsonStoreProvider).valueOrNull?.root.path;
-    final mediaDir = root == null ? null : p.join(root, diaryMediaDir(_entryId));
+    final mediaDir = root == null
+        ? null
+        : p.join(root, diaryMediaDir(_entryId));
     showModalBottomSheet(
       context: context,
       builder: (ctx) => ListView(

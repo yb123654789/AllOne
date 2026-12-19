@@ -1,4 +1,5 @@
 import '../../core/storage/edit_queue.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/app_paths.dart';
@@ -102,14 +103,15 @@ class HabitCheckinNotifier extends AsyncNotifier<Map<String, CheckinMap>> {
   }
 
   /// 打卡：本次累加 [amount]（数量 / 分钟）。当天目标为「一次即完成」时用 1。
-  Future<void> checkin(String habitId, String date, {int amount = 1}) => _queue.run(() async {
-    final current = await _mapOf(habitId);
-    final entries = Map<String, int>.from(current.entries);
-    // 若某天已被标记为失败，重新打卡时清零失败标记
-    final base = (entries[date] ?? 0) < 0 ? 0 : (entries[date] ?? 0);
-    entries[date] = base + (amount <= 0 ? 1 : amount);
-    await _write(habitId, CheckinMap(entries: entries));
-  });
+  Future<void> checkin(String habitId, String date, {int amount = 1}) =>
+      _queue.run(() async {
+        final current = await _mapOf(habitId);
+        final entries = Map<String, int>.from(current.entries);
+        // 若某天已被标记为失败，重新打卡时清零失败标记
+        final base = (entries[date] ?? 0) < 0 ? 0 : (entries[date] ?? 0);
+        entries[date] = base + (amount <= 0 ? 1 : amount);
+        await _write(habitId, CheckinMap(entries: entries));
+      });
 
   /// 标记某天为「失败 / 未完成」（存入 -1）
   Future<void> failCheckin(String habitId, String date) => _queue.run(() async {
@@ -227,17 +229,20 @@ final habitCheckinProvider =
       HabitCheckinNotifier.new,
     );
 final habitLogProvider =
-    AsyncNotifierProvider<
-      HabitLogNotifier,
-      Map<String, List<HabitEditLog>>
-    >(HabitLogNotifier.new);
+    AsyncNotifierProvider<HabitLogNotifier, Map<String, List<HabitEditLog>>>(
+      HabitLogNotifier.new,
+    );
 
 /// 习惯附件目录
 String habitMediaDir(String habitId) => 'habit/habits/$habitId/media';
 
 /// 日历按可见日期查询；习惯详情和连续天数使用完整历史，不截断跨月连续记录。
-final habitRangeProvider=FutureProvider.autoDispose.family<Map<String,CheckinMap>,(String,String)>((ref,range) async {
-  final store=await ref.watch(jsonStoreProvider.future);
-  final days=await store.dates('habit/checkins',range.$1,range.$2);
-  return {for(final e in days.entries)e.key.substring(0,e.key.length-5):CheckinMap(entries:e.value)};
-});
+final habitRangeProvider = FutureProvider.autoDispose
+    .family<Map<String, CheckinMap>, (String, String)>((ref, range) async {
+      final store = await ref.watch(jsonStoreProvider.future);
+      final days = await store.dates('habit/checkins', range.$1, range.$2);
+      return {
+        for (final e in days.entries)
+          e.key.substring(0, e.key.length - 5): CheckinMap(entries: e.value),
+      };
+    });

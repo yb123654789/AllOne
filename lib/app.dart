@@ -41,18 +41,21 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
   @override
-  void dispose(){
+  void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed && mounted){
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
       ref.read(jsonStoreProvider).valueOrNull?.resetIndex();
-      if(ModalRoute.of(context)?.isCurrent==true)ref.invalidate(jsonStoreProvider);
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        ref.invalidate(jsonStoreProvider);
+      }
     }
   }
 
@@ -104,7 +107,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     _opened.add(kAppFeatures[safeBodyIndex].key);
     final children = [
       for (final f in kAppFeatures)
-        if (_opened.contains(f.key)) _pages[f.key]! else const SizedBox.shrink(),
+        if (_opened.contains(f.key))
+          _pages[f.key]!
+        else
+          const SizedBox.shrink(),
     ];
 
     // 底边栏只展示可见功能；当前功能被隐藏时（通过工具页功能导航切过来），
@@ -112,17 +118,44 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     final barIndex = visible.indexWhere((f) => f.key == currentKey);
     final safeBarIndex = barIndex < 0 ? 0 : barIndex;
 
-    final pages=IndexedStack(index:safeBodyIndex,children:children);
-    if(visible.length==1)return Scaffold(body:pages,bottomNavigationBar:SafeArea(child:
-      TextButton.icon(onPressed:()=>ref.read(homeTabProvider.notifier).state=visible.first.key,
-        icon:Icon(visible.first.icon),label:Text(visible.first.label))));
-    if(MediaQuery.sizeOf(context).width>=1000){
-      return Scaffold(body:Row(children:[
-        NavigationRail(scrollable:true,labelType:NavigationRailLabelType.all,selectedIndex:barIndex<0?null:barIndex,
-          onDestinationSelected:(i)=>ref.read(homeTabProvider.notifier).state=visible[i].key,
-          destinations:[for(final f in visible)NavigationRailDestination(icon:Icon(f.icon),
-            selectedIcon:Icon(f.selectedIcon),label:Text(f.label))]),
-        const VerticalDivider(width:1),Expanded(child:pages)]));
+    final pages = IndexedStack(index: safeBodyIndex, children: children);
+    if (visible.length == 1) {
+      return Scaffold(
+        body: pages,
+        bottomNavigationBar: SafeArea(
+          child: TextButton.icon(
+            onPressed: () =>
+                ref.read(homeTabProvider.notifier).state = visible.first.key,
+            icon: Icon(visible.first.icon),
+            label: Text(visible.first.label),
+          ),
+        ),
+      );
+    }
+    if (MediaQuery.sizeOf(context).width >= 1000) {
+      return Scaffold(
+        body: Row(
+          children: [
+            NavigationRail(
+              scrollable: true,
+              labelType: NavigationRailLabelType.all,
+              selectedIndex: barIndex < 0 ? null : barIndex,
+              onDestinationSelected: (i) =>
+                  ref.read(homeTabProvider.notifier).state = visible[i].key,
+              destinations: [
+                for (final f in visible)
+                  NavigationRailDestination(
+                    icon: Icon(f.icon),
+                    selectedIcon: Icon(f.selectedIcon),
+                    label: Text(f.label),
+                  ),
+              ],
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: pages),
+          ],
+        ),
+      );
     }
     return Scaffold(
       body: pages,

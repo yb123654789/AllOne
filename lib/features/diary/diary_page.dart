@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme.dart';
@@ -20,7 +21,7 @@ class DiaryPage extends ConsumerStatefulWidget {
 
 class _DiaryPageState extends ConsumerState<DiaryPage> {
   /// 多标签交叉筛选（AND：必须同时包含全部所选标签）
-  int _limit=40;
+  int _limit = 40;
   final Set<String> _filterTags = {};
 
   Future<void> _openNew() async {
@@ -57,13 +58,16 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
       ),
     );
     if (ok == true) {
-      await ref.read(diaryListProvider.notifier).deleteEntry(e.id);
+      if (!context.mounted) return;
+      if (!await tryDelete(context, () => ref.read(diaryListProvider.notifier).deleteEntry(e.id))) return;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final async = _filterTags.isEmpty?ref.watch(diaryPageProvider(_limit)):ref.watch(diaryListProvider);
+    final async = _filterTags.isEmpty
+        ? ref.watch(diaryPageProvider(_limit))
+        : ref.watch(diaryListProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('日记'),
@@ -140,16 +144,22 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
         ),
       );
     }
-    final header=_filterTags.isEmpty?0:1;
-    final more=header==0 && filtered.length>_limit;
+    final header = _filterTags.isEmpty ? 0 : 1;
+    final more = header == 0 && filtered.length > _limit;
     return ListView.builder(
-      padding:const EdgeInsets.only(bottom:88),
-      itemCount:filtered.length+header,
-      itemBuilder:(_,i){
-        if(i<header)return _tagFilterBar();
-        if(more && i==_limit)return TextButton(onPressed:()=>setState(()=>_limit+=40),child:const Text('加载更多日记'));
-        return _card(filtered[i-header]);
-      });
+      padding: const EdgeInsets.only(bottom: 88),
+      itemCount: filtered.length + header,
+      itemBuilder: (_, i) {
+        if (i < header) return _tagFilterBar();
+        if (more && i == _limit) {
+          return TextButton(
+            onPressed: () => setState(() => _limit += 40),
+            child: const Text('加载更多日记'),
+          );
+        }
+        return _card(filtered[i - header]);
+      },
+    );
   }
 
   /// 多标签筛选条：显示已选标签，可单独移除或一键清除
@@ -184,8 +194,10 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
 
   /// 多标签交叉筛选对话框
   Future<void> _showTagFilterDialog() async {
-    final allTags=(await ref.read(diaryListProvider.future)).expand((e)=>e.tags).toSet();
-    if(!mounted)return;
+    final allTags = (await ref.read(diaryListProvider.future))
+        .expand((e) => e.tags)
+        .toSet();
+    if (!mounted) return;
     final result = await showTagFilterDialog(
       context,
       allTags: allTags.toList(),

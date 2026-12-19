@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/ui_prefs.dart';
@@ -664,7 +665,8 @@ class _TodoNodeState extends ConsumerState<_TodoNode> {
     } else if (act == 'archive') {
       await ref.read(todoListProvider.notifier).archiveItem(e.id);
     } else if (act == 'delete') {
-      await ref.read(todoListProvider.notifier).deleteItem(e.id);
+      if (!context.mounted) return;
+      if (!await tryDelete(context, () => ref.read(todoListProvider.notifier).deleteItem(e.id))) return;
     }
   }
 

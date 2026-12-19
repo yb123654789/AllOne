@@ -18,13 +18,10 @@ import 'update_service.dart';
 ///   发现新版本时提示，「跳过此版本」会记进偏好。
 
 /// 启动时检查更新（静默失败，不打扰用户）
-Future<void> checkUpdateOnStartup(
-  BuildContext context,
-  WidgetRef ref,
-) async {
+Future<void> checkUpdateOnStartup(BuildContext context, WidgetRef ref) async {
   if (!UpdateService.canSelfUpdate) return;
   final prefs = await ref.read(uiPrefsProvider.future);
-  if(!context.mounted)return;
+  if (!context.mounted) return;
 
   // 一天最多查一次：GitHub 匿名接口有次数限制（60 次/小时/IP）
   final last = prefs.str(UiPrefs.lastUpdateCheckKey);
@@ -34,8 +31,8 @@ Future<void> checkUpdateOnStartup(
   }
 
   final check = await UpdateService.check(proxy: prefs.updateProxy);
-  if(!context.mounted||check.status==CheckStatus.failed)return;
-  final info=check.info;
+  if (!context.mounted || check.status == CheckStatus.failed) return;
+  final info = check.info;
   await ref
       .read(uiPrefsProvider.notifier)
       .set(UiPrefs.lastUpdateCheckKey, DateTime.now().toIso8601String());
@@ -80,16 +77,16 @@ Future<void> showUpdateDialog(
       ),
     );
     final result = await UpdateService.check(proxy: proxy);
-    target=result.info;
+    target = result.info;
     if (!context.mounted) return;
     Navigator.pop(context); // 关掉「检查中」
     await checking;
     if (!context.mounted) return;
     if (target == null) {
-      await _info(context,'检查更新',switch(result.status){
-        CheckStatus.latest=>'已是最新版本 $current',
-        CheckStatus.unpublished=>'当前渠道暂无可用发布',
-        _=>'检查失败，请检查网络和设置中的更新代理后重试。',
+      await _info(context, '检查更新', switch (result.status) {
+        CheckStatus.latest => '已是最新版本 $current',
+        CheckStatus.unpublished => '当前渠道暂无可用发布',
+        _ => '检查失败，请检查网络和设置中的更新代理后重试。',
       });
       return;
     }
@@ -104,7 +101,7 @@ Future<void> showUpdateDialog(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => AlertDialog(
+      builder: (ctx, setState) => PopScope(canPop: !busy, child: AlertDialog(
         title: Text('发现新版本 ${target!.version}'),
         content: SizedBox(
           width: 420,
@@ -145,6 +142,8 @@ Future<void> showUpdateDialog(
                   ),
                 const SizedBox(height: 12),
                 const Text('校验通过后将自动创建本地恢复点。若系统提示签名冲突，请取消安装并保留旧版。'),
+                if (!busy && status.isNotEmpty)
+                  Text(status, style: const TextStyle(color: AppTheme.danger)),
                 if (busy) ...[
                   const SizedBox(height: 8),
                   LinearProgressIndicator(
@@ -214,10 +213,10 @@ Future<void> showUpdateDialog(
                       });
                     }
                   },
-            child: const Text('下载并更新'),
+            child: Text(!busy && status.isNotEmpty ? '重试更新' : '下载并更新'),
           ),
         ],
-      ),
+      )),
     ),
   );
 }
@@ -234,7 +233,7 @@ Future<String?> _downloadAndInstall(
     onProgress(0, '正在下载安装包…');
     final file = await UpdateService.download(
       asset,
-      version:info.version,
+      version: info.version,
       proxy: proxy,
       onProgress: (got, total) {
         final v = total > 0 ? got / total : 0.0;
@@ -246,10 +245,12 @@ Future<String?> _downloadAndInstall(
       },
     );
 
-    if(Platform.isAndroid && await Space.channel.invokeMethod<bool>('compatible',file.path)!=true){
+    if (Platform.isAndroid &&
+        await Space.channel.invokeMethod<bool>('compatible', file.path) !=
+            true) {
       return '包名、版本号或签名不兼容，已停止更新。请保留当前应用和数据，勿卸载。';
     }
-    onProgress(1,'正在创建并校验本地恢复点…');
+    onProgress(1, '正在创建并校验本地恢复点…');
     await UpdateService.backupDataDir();
     if (Platform.isWindows) {
       onProgress(1, '下载完成，正在启动安装程序（安装完成后会自动打开新版本）…');
@@ -270,13 +271,14 @@ Future<String?> _downloadAndInstall(
       if (err != null) {
         return '$err\nAPK 已下载到：${file.path}\n可手动点击安装。';
       }
-      if(context.mounted)Navigator.pop(context);
+      if (context.mounted) Navigator.pop(context);
       return null;
     }
 
     return '当前平台不支持自动更新，已下载：${file.path}';
   } catch (e) {
-    return '更新失败：$e';
+    if (e is FormatException) return e.message;
+    return '更新失败，请检查网络、可用空间和文件权限后重试。';
   }
 }
 

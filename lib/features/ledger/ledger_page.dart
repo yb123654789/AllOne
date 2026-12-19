@@ -24,8 +24,10 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
   @override
   Widget build(BuildContext context) {
     final accountsAsync = ref.watch(accountListProvider);
-    final today=AppTime.dateOnly(DateTime.now());
-    final txAsync = ref.watch(ledgerPeriodProvider(today.substring(0,_period=='year'?4:7)));
+    final today = AppTime.dateOnly(DateTime.now());
+    final txAsync = ref.watch(
+      ledgerPeriodProvider(today.substring(0, _period == 'year' ? 4 : 7)),
+    );
     final settingsAsync = ref.watch(ledgerSettingsProvider);
     return Scaffold(
       appBar: AppBar(
@@ -337,8 +339,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
     LedgerAccount a,
     LedgerPeriod data,
   ) {
-    final accTxs=data.records.where((t)=>t.accountId==a.id);
-    final balance=a.initialBalance+(data.net[a.id]??0);
+    final accTxs = data.records.where((t) => t.accountId == a.id);
+    final balance = a.initialBalance + (data.net[a.id] ?? 0);
 
     // 该账户在当前周期（日/月/年）内的统计
     final now = DateTime.now();
@@ -366,7 +368,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
         leading: Text(a.icon, style: const TextStyle(fontSize: 24)),
         title: Text(a.name.isEmpty ? '未命名账户' : a.name),
         subtitle: Text(
-          '共 ${data.count[a.id]??0} 笔 · $periodLabel 收 ${periodIncome.toStringAsFixed(2)} / 支 ${periodExpense.toStringAsFixed(2)}',
+          '共 ${data.count[a.id] ?? 0} 笔 · $periodLabel 收 ${periodIncome.toStringAsFixed(2)} / 支 ${periodExpense.toStringAsFixed(2)}',
         ),
         shape: const Border(),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

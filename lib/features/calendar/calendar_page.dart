@@ -33,9 +33,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final todoAsync = ref.watch(todoListProvider);
     final diaryAsync = ref.watch(diaryListProvider);
     final habitAsync = ref.watch(habitListProvider);
-    final today=AppTime.dateOnly(DateTime.now());
-    final year=today.substring(0,4);
-    final checkinAsync = ref.watch(habitRangeProvider(_view==0?(today,today):('$year-01-01','$year-12-31')));
+    final today = AppTime.dateOnly(DateTime.now());
+    final year = today.substring(0, 4);
+    final checkinAsync = ref.watch(
+      habitRangeProvider(
+        _view == 0 ? (today, today) : ('$year-01-01', '$year-12-31'),
+      ),
+    );
     final courseAsync = ref.watch(courseListProvider);
     final specialAsync = ref.watch(specialDayListProvider);
     // 当天视图也要提示「今天是什么日子」，所以这里先取当年的内置节假日
@@ -290,7 +294,6 @@ class DayView extends ConsumerWidget {
       style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
     ),
   );
-
 }
 
 /// —— 当月视图：月历 + 完成情况可视化 + 特殊日子 ——
@@ -314,7 +317,7 @@ class MonthView extends ConsumerStatefulWidget {
 
 class _MonthViewState extends ConsumerState<MonthView> {
   late DateTime _month;
-  Map<String,CheckinMap>? _range;
+  Map<String, CheckinMap>? _range;
   DateTime? _selected;
 
   @override
@@ -336,9 +339,14 @@ class _MonthViewState extends ConsumerState<MonthView> {
     // 这里按「名称 + 日期」去重，避免同一格子叠出两个节日。
     final holidays = <SpecialDay>[];
     final seenHolidayKeys = <String>{};
-    _range=ref.watch(habitRangeProvider((
-      AppTime.dateOnly(_month.subtract(const Duration(days:7))),
-      AppTime.dateOnly(DateTime(_month.year,_month.month+1,7))))).valueOrNull;
+    _range = ref
+        .watch(
+          habitRangeProvider((
+            AppTime.dateOnly(_month.subtract(const Duration(days: 7))),
+            AppTime.dateOnly(DateTime(_month.year, _month.month + 1, 7)),
+          )),
+        )
+        .valueOrNull;
     for (final y in [_month.year, _month.year + 1]) {
       final list =
           ref.watch(holidayListProvider(y)).valueOrNull ?? const <SpecialDay>[];
@@ -451,7 +459,7 @@ class _MonthViewState extends ConsumerState<MonthView> {
         .where((t) => t.deadline.date == date)
         .toList();
     final doneCount = dayTodos.where((t) => t.status == TodoStatus.done).length;
-    final checkinCount = (_range??widget.checkins).values
+    final checkinCount = (_range ?? widget.checkins).values
         .where((c) => (c.entries[date] ?? 0) > 0)
         .length;
     final diaryCount = widget.diaries

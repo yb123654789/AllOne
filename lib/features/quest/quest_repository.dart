@@ -1,4 +1,5 @@
 import '../../core/storage/edit_queue.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/common.dart';
@@ -86,11 +87,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     final kids = QuestLogic.childrenOf(all, parentId);
     for (var i = 0; i < kids.length; i++) {
       final id = kids[i].id;
-      _update(
-        all,
-        id,
-        (q) => q.copyWith(order: i, updatedAt: DateTime.now()),
-      );
+      _update(all, id, (q) => q.copyWith(order: i, updatedAt: DateTime.now()));
     }
   }
 
@@ -295,22 +292,23 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   );
 
   /// 日程表里给任务**安排一个时间**（只改 time，不动别的字段）
-  Future<void> setTime(String id, String time) => mutate(
-    id,
-    (q) => q.copyWith(time: time, clearTime: time.isEmpty),
-  );
+  Future<void> setTime(String id, String time) =>
+      mutate(id, (q) => q.copyWith(time: time, clearTime: time.isEmpty));
 
   /// 日程表里给里程碑安排时间
-  Future<void> setMilestoneTime(String questId, String milestoneId, String time) =>
-      mutate(
-        questId,
-        (q) => q.copyWith(
-          milestones: [
-            for (final m in q.milestones)
-              if (m.id == milestoneId) m.copyWith(time: time) else m,
-          ],
-        ),
-      );
+  Future<void> setMilestoneTime(
+    String questId,
+    String milestoneId,
+    String time,
+  ) => mutate(
+    questId,
+    (q) => q.copyWith(
+      milestones: [
+        for (final m in q.milestones)
+          if (m.id == milestoneId) m.copyWith(time: time) else m,
+      ],
+    ),
+  );
 
   // ── 里程碑 ──────────────────────────────────────────────────────────────
 
@@ -326,26 +324,28 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
       );
 
   /// 勾选 / 取消勾选里程碑（勾选时记下完成日期，用于回看节奏）
-  Future<void> toggleMilestone(String id, String milestoneId) => mutate(id, (q) {
-    final today = AppTime.dateOnly(DateTime.now());
-    return q.copyWith(
-      milestones: [
-        for (final m in q.milestones)
-          if (m.id == milestoneId)
-            m.done
-                ? m.copyWith(done: false, clearDoneAt: true)
-                : m.copyWith(done: true, doneAt: today)
-          else
-            m,
-      ],
-    );
-  });
+  Future<void> toggleMilestone(String id, String milestoneId) =>
+      mutate(id, (q) {
+        final today = AppTime.dateOnly(DateTime.now());
+        return q.copyWith(
+          milestones: [
+            for (final m in q.milestones)
+              if (m.id == milestoneId)
+                m.done
+                    ? m.copyWith(done: false, clearDoneAt: true)
+                    : m.copyWith(done: true, doneAt: today)
+              else
+                m,
+          ],
+        );
+      });
 
   Future<void> updateMilestone(String id, Milestone m) => mutate(
     id,
     (q) => q.copyWith(
       milestones: [
-        for (final x in q.milestones) if (x.id == m.id) m else x,
+        for (final x in q.milestones)
+          if (x.id == m.id) m else x,
       ],
     ),
   );
@@ -396,10 +396,8 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     return null;
   }
 
-  Future<void> restore(String id) => mutate(
-    id,
-    (q) => q.copyWith(archived: false, clearArchivedAt: true),
-  );
+  Future<void> restore(String id) =>
+      mutate(id, (q) => q.copyWith(archived: false, clearArchivedAt: true));
 
   /// 彻底删除（含投入记录与附件目录）。返回 null 表示成功，否则是拒绝原因。
   ///
@@ -474,10 +472,7 @@ class InvestLogNotifier extends AsyncNotifier<Map<String, List<InvestLog>>> {
 
   Future<void> remove(String questId, String logId) => _queue.run(() async {
     final current = await logsOf(questId);
-    await _writeAll(
-      questId,
-      current.where((l) => l.id != logId).toList(),
-    );
+    await _writeAll(questId, current.where((l) => l.id != logId).toList());
   });
 }
 

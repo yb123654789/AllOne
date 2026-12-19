@@ -11,7 +11,12 @@ class UpdateAsset {
   final String digest;
   final int size; // 字节，未知为 0
 
-  const UpdateAsset({required this.name, required this.url, this.size = 0, this.digest = ''});
+  const UpdateAsset({
+    required this.name,
+    required this.url,
+    this.size = 0,
+    this.digest = '',
+  });
 
   /// 人类可读体积
   String get sizeText {
@@ -113,7 +118,15 @@ UpdateInfo? parseLatestRelease(Map<String, dynamic> json) {
       final url = (a['browser_download_url'] ?? '') as String;
       if (name.isEmpty || url.isEmpty) continue;
       final size = (a['size'] as num?)?.toInt() ?? 0;
-      final asset = UpdateAsset(name: name, url: url, size: size, digest:(a["digest"] as String? ?? "").replaceFirst(RegExp(r"^sha256:"),""));
+      final asset = UpdateAsset(
+        name: name,
+        url: url,
+        size: size,
+        digest: (a["digest"] as String? ?? "").replaceFirst(
+          RegExp(r"^sha256:"),
+          "",
+        ),
+      );
       switch (targetOfAsset(name)) {
         case UpdateTarget.windows:
           windows ??= asset;

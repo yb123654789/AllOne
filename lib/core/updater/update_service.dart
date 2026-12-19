@@ -13,8 +13,9 @@ import 'update_models.dart';
 import 'update_signature.dart';
 import '../storage/data_tree.dart';
 
-enum CheckStatus {latest,available,unpublished,failed}
-typedef UpdateCheck=({CheckStatus status, UpdateInfo? info});
+enum CheckStatus { latest, available, unpublished, failed }
+
+typedef UpdateCheck = ({CheckStatus status, UpdateInfo? info});
 
 /// 下载、验签和安装均由本地用户确认。
 class UpdateService {
@@ -78,9 +79,7 @@ class UpdateService {
           r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
         ]);
         final out = r.stdout.toString();
-        final enabled = RegExp(
-          r'ProxyEnable\s+REG_DWORD\s+0x1',
-        ).hasMatch(out);
+        final enabled = RegExp(r'ProxyEnable\s+REG_DWORD\s+0x1').hasMatch(out);
         final m = RegExp(r'ProxyServer\s+REG_SZ\s+(\S+)').firstMatch(out);
         if (enabled && m != null) return parseWindowsProxy(m.group(1)!);
       } catch (_) {}
@@ -115,50 +114,89 @@ class UpdateService {
     return 'PROXY $p';
   }
 
-  static const preview=bool.fromEnvironment('ALLONE_PREVIEW');
-  static const publicKey=String.fromEnvironment('UPDATE_PUBLIC_KEY');
-  static Future<UpdateCheck> check({String? currentVersionOverride,HttpClient? client,String? proxy}) async {
-    const failed=(status:CheckStatus.failed,info:null);
-    const empty=(status:CheckStatus.unpublished,info:null);
-    final current=currentVersionOverride??await currentVersion();
-    if(current.isEmpty)return failed;
-    final http=client??HttpClient();
+  static const preview = bool.fromEnvironment('ALLONE_PREVIEW');
+  static const publicKey = String.fromEnvironment('UPDATE_PUBLIC_KEY');
+  static Future<UpdateCheck> check({
+    String? currentVersionOverride,
+    HttpClient? client,
+    String? proxy,
+  }) async {
+    const failed = (status: CheckStatus.failed, info: null);
+    const empty = (status: CheckStatus.unpublished, info: null);
+    final current = currentVersionOverride ?? await currentVersion();
+    if (current.isEmpty) return failed;
+    final http = client ?? HttpClient();
     try {
-      http.connectionTimeout=const Duration(seconds:12);
-      await _applyProxy(http,proxy);
-      final req=await http.getUrl(Uri.parse(preview?'https://api.github.com/repos/$repo/releases?per_page=30':_apiLatest));
-      req.headers.set('Accept','application/vnd.github+json');
-      req.headers.set('User-Agent','AllOne-Updater');
-      final resp=await req.close().timeout(const Duration(seconds:20));
-      if(resp.statusCode==404)return empty;
-      if(resp.statusCode!=200)return failed;
-      final json=jsonDecode(await resp.transform(utf8.decoder).join().timeout(const Duration(seconds:20)));
-      final releases=json is List?json:[json];
+      http.connectionTimeout = const Duration(seconds: 12);
+      await _applyProxy(http, proxy);
+      final req = await http.getUrl(
+        Uri.parse(
+          preview
+              ? 'https://api.github.com/repos/$repo/releases?per_page=30'
+              : _apiLatest,
+        ),
+      );
+      req.headers.set('Accept', 'application/vnd.github+json');
+      req.headers.set('User-Agent', 'AllOne-Updater');
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      if (resp.statusCode == 404) return empty;
+      if (resp.statusCode != 200) return failed;
+      final json = jsonDecode(
+        await resp
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 20)),
+      );
+      final releases = json is List ? json : [json];
       UpdateInfo? best;
-      for(final r in releases.whereType<Map<String,dynamic>>()){
-        if(r['draft']==true || (!preview && r['prerelease']==true))continue;
-        final info=parseLatestRelease(r);
-        if(info==null||!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(info.version))continue;
-        if(best==null||isNewerVersion(info.version,best.version))best=info;
+      for (final r in releases.whereType<Map<String, dynamic>>()) {
+        if (r['draft'] == true || (!preview && r['prerelease'] == true)) {
+          continue;
+        }
+        final info = parseLatestRelease(r);
+        if (info == null || !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(info.version)) {
+          continue;
+        }
+        if (best == null || isNewerVersion(info.version, best.version)) {
+          best = info;
+        }
       }
-      if(best==null)return empty;
-      if(!isNewerVersion(best.version,current))return (status:CheckStatus.latest,info:null);
-      return (status:CheckStatus.available,info:best);
-    } catch(_){return failed;} finally {if(client==null)http.close(force:true);}
+      if (best == null) return empty;
+      if (!isNewerVersion(best.version, current)) {
+        return (status: CheckStatus.latest, info: null);
+      }
+      return (status: CheckStatus.available, info: best);
+    } catch (_) {
+      return failed;
+    } finally {
+      if (client == null) http.close(force: true);
+    }
   }
 
-  static Future<UpdateInfo?> checkForUpdate({String? currentVersionOverride,HttpClient? client,String? proxy}) async =>
-      (await check(currentVersionOverride:currentVersionOverride,client:client,proxy:proxy)).info;
+  static Future<UpdateInfo?> checkForUpdate({
+    String? currentVersionOverride,
+    HttpClient? client,
+    String? proxy,
+  }) async => (await check(
+    currentVersionOverride: currentVersionOverride,
+    client: client,
+    proxy: proxy,
+  )).info;
 
-  static bool trustedAsset(UpdateAsset a,String version) =>
+  static bool trustedAsset(UpdateAsset a, String version) =>
       RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) &&
-      (a.name=='AllOne-v$version.apk'||a.name=='AllOne_Setup_v$version.exe') &&
-      a.url=='https://github.com/$repo/releases/download/v$version/${a.name}' &&
-      a.size>0 && RegExp(r'^[0-9a-f]{64}$').hasMatch(a.digest);
+      (a.name == 'AllOne-v$version.apk' ||
+          a.name == 'AllOne_Setup_v$version.exe') &&
+      a.url ==
+          'https://github.com/$repo/releases/download/v$version/${a.name}' &&
+      a.size > 0 &&
+      RegExp(r'^[0-9a-f]{64}$').hasMatch(a.digest);
 
-  static int responseOffset(int status,String? range,int offset,int total) {
-    if(status==200)return 0;
-    if(status==206&&range=='bytes $offset-${total-1}/$total')return offset;
+  static int responseOffset(int status, String? range, int offset, int total) {
+    if (status == 200) return 0;
+    if (status == 206 && range == 'bytes $offset-${total - 1}/$total') {
+      return offset;
+    }
     throw const FormatException('下载区间异常，请重试');
   }
 
@@ -172,49 +210,73 @@ class UpdateService {
     HttpClient? client,
     String? proxy,
   }) async {
-    if(publicKey.isEmpty||!trustedAsset(asset,version)){
+    if (publicKey.isEmpty || !trustedAsset(asset, version)) {
       throw const FormatException('无法验证更新来源，请检查发布渠道');
     }
-    final dir=await _downloadDir();
-    final file=File(p.join(dir.path,asset.name));
-    final part=File('${file.path}.${asset.digest}.part');
-    final http=client??HttpClient();
-    const timeout=Duration(seconds:40);
+    final dir = await _downloadDir();
+    final file = File(p.join(dir.path, asset.name));
+    final part = File('${file.path}.${asset.digest}.part');
+    final http = client ?? HttpClient();
+    const timeout = Duration(seconds: 40);
     try {
-      http.connectionTimeout=const Duration(seconds:20);
-      await _applyProxy(http,proxy);
-      final sigReq=await http.getUrl(Uri.parse('${asset.url}.sig'));
-      final sigResp=await sigReq.close().timeout(timeout);
-      if(sigResp.statusCode!=200 || sigResp.contentLength>512)throw const FormatException('更新签名缺失');
-      final sig=await sigResp.transform(utf8.decoder).join().timeout(timeout);
-      if(!await verifyPackage(asset.name,asset.size,asset.digest,sig,publicKey)){
+      http.connectionTimeout = const Duration(seconds: 20);
+      await _applyProxy(http, proxy);
+      final sigReq = await http.getUrl(Uri.parse('${asset.url}.sig'));
+      final sigResp = await sigReq.close().timeout(timeout);
+      if (sigResp.statusCode != 200 || sigResp.contentLength > 512) {
+        throw const FormatException('更新签名缺失');
+      }
+      final sig = await sigResp.transform(utf8.decoder).join().timeout(timeout);
+      if (!await verifyPackage(
+        asset.name,
+        asset.size,
+        asset.digest,
+        sig,
+        publicKey,
+      )) {
         throw const FormatException('更新签名不匹配，已停止安装。请保留原应用');
       }
-      var offset=await part.exists()?await part.length():0;
-      if(offset>asset.size){await part.delete();offset=0;}
-      if(offset<asset.size){
-        final req=await http.getUrl(Uri.parse(asset.url));
-        req.headers.set('User-Agent','AllOne-Updater');
-        if(offset>0)req.headers.set('Range','bytes=$offset-');
-        final resp=await req.close().timeout(timeout);
-        offset=responseOffset(resp.statusCode,resp.headers.value('content-range'),offset,asset.size);
-        final sink=await part.open(mode:offset>0?FileMode.append:FileMode.write);
-        try {
-          await for(final chunk in resp.timeout(timeout)){
-            offset+=chunk.length;
-            if(offset>asset.size)throw const FormatException('安装包长度异常');
-            await sink.writeFrom(chunk);
-            onProgress?.call(offset,asset.size);
-          }
-        } finally {await sink.close();}
+      var offset = await part.exists() ? await part.length() : 0;
+      if (offset > asset.size) {
+        await part.delete();
+        offset = 0;
       }
-      if(await part.length()!=asset.size)throw const FormatException('下载中断，可重试续传');
-      if(await DataTree.hash(part)!=asset.digest){
+      if (offset < asset.size) {
+        final req = await http.getUrl(Uri.parse(asset.url));
+        req.headers.set('User-Agent', 'AllOne-Updater');
+        if (offset > 0) req.headers.set('Range', 'bytes=$offset-');
+        final resp = await req.close().timeout(timeout);
+        offset = responseOffset(
+          resp.statusCode,
+          resp.headers.value('content-range'),
+          offset,
+          asset.size,
+        );
+        final sink = await part.open(
+          mode: offset > 0 ? FileMode.append : FileMode.write,
+        );
+        try {
+          await for (final chunk in resp.timeout(timeout)) {
+            offset += chunk.length;
+            if (offset > asset.size) throw const FormatException('安装包长度异常');
+            await sink.writeFrom(chunk);
+            onProgress?.call(offset, asset.size);
+          }
+        } finally {
+          await sink.close();
+        }
+      }
+      if (await part.length() != asset.size) {
+        throw const FormatException('下载中断，可重试续传');
+      }
+      if (await DataTree.hash(part) != asset.digest) {
         await part.delete();
         throw const FormatException('安装包损坏，已拦截，请重新下载');
       }
       return await part.rename(file.path);
-    } finally {if(client==null)http.close(force:true);}
+    } finally {
+      if (client == null) http.close(force: true);
+    }
   }
 
   /// 下载目录：优先应用私有目录（Android 上 FileProvider 可读），
@@ -283,7 +345,7 @@ class UpdateService {
   // —— 数据安全 ——
 
   static Future<String> backupDataDir() async =>
-    (await DataTree(await AppPaths.dataRoot()).checkpoint()).path;
+      (await DataTree(await AppPaths.dataRoot()).checkpoint()).path;
 
   /// 是否需要「更新前备份」：从会删数据的旧版本升级时必须
   static bool needsBackupBeforeUpdate(String currentVersion) =>

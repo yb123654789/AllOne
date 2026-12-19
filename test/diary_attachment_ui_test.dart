@@ -57,19 +57,19 @@ void main() {
   }
 
   testWidgets('草稿独立保存，重新打开后恢复，正式保存后清理', (tester) async {
-    const path='drafts/diary/new.json';
-    await pump(tester,const DiaryEditPage());
+    const path = 'drafts/diary/new.json';
+    await pump(tester, const DiaryEditPage());
     expect(store.objects, isEmpty);
     await tester.enterText(find.byType(TextField).first, '未完成的记录');
-    await tester.pump(const Duration(seconds:1));
-    expect(store.objects[path]?['title'],'未完成的记录');
+    await tester.pump(const Duration(seconds: 1));
+    expect(store.objects[path]?['title'], '未完成的记录');
     await tester.pumpWidget(const SizedBox());
-    await pump(tester,const DiaryEditPage());
-    expect(find.text('未完成的记录'),findsOneWidget);
+    await pump(tester, const DiaryEditPage());
+    expect(find.text('未完成的记录'), findsOneWidget);
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
-    expect(store.objects.containsKey(path),isFalse);
-    expect(store.objects.values.single['title'],'未完成的记录');
+    expect(store.objects.containsKey(path), isFalse);
+    expect(store.objects.values.single['title'], '未完成的记录');
   });
 
   testWidgets('编辑页：已添加的附件直接铺开成缩略图（不用点开弹层）', (tester) async {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/app_paths.dart';
@@ -175,9 +176,8 @@ class AccountEditPage extends ConsumerWidget {
                             ),
                           );
                           if (ok == true) {
-                            await ref
-                                .read(accountListProvider.notifier)
-                                .deleteAccount(a.id);
+                            if (!context.mounted) return;
+                            if (!await tryDelete(context, () => ref.read(accountListProvider.notifier).deleteAccount(a.id))) return;
                           }
                         },
                       ),

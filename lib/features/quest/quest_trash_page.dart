@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme.dart';
@@ -113,7 +114,8 @@ class QuestTrashPage extends ConsumerWidget {
       ),
     );
     if (ok == true) {
-      await ref.read(questListProvider.notifier).delete(q.id);
+      if (!context.mounted) return;
+      if (!await tryDelete(context, () => ref.read(questListProvider.notifier).delete(q.id))) return;
     }
   }
 }

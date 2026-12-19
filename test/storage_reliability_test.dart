@@ -41,21 +41,25 @@ void main() {
 
   group('单文件写入', () {
     test('读取尚未结束时，同路径的删除等待文件关闭', () async {
-      await store.write('a.json', {'n':1});
-      final file=File(p.join(root.path,'a.json'));
-      final opened=Completer<void>(), release=Completer<void>();
-      final reader=inFileOrder(file,() async {
-        final handle=await file.open();
+      await store.write('a.json', {'n': 1});
+      final file = File(p.join(root.path, 'a.json'));
+      final opened = Completer<void>(), release = Completer<void>();
+      final reader = inFileOrder(file, () async {
+        final handle = await file.open();
         opened.complete();
-        try{await release.future;}finally{await handle.close();}
+        try {
+          await release.future;
+        } finally {
+          await handle.close();
+        }
       });
       await opened.future;
-      final deletion=store.delete('a.json');
-      await store.write('b.json',{'n':2});
-      expect(await file.exists(),isTrue);
+      final deletion = store.delete('a.json');
+      await store.write('b.json', {'n': 2});
+      expect(await file.exists(), isTrue);
       release.complete();
-      await Future.wait([reader,deletion]);
-      expect(await file.exists(),isFalse);
+      await Future.wait([reader, deletion]);
+      expect(await file.exists(), isFalse);
     });
     test('快速连续覆盖和删除遵守调用顺序', () async {
       await Future.wait([
@@ -91,8 +95,13 @@ void main() {
       for (var i = 0; i < 21; i++) {
         await probe.write('dir/$i.json', {'i': i == 4 ? '错误' : i});
       }
-      final items = await probe.scanObjects('dir', (j) => j['i'] as int).toList();
-      expect(items, [for (var i = 0; i < 21; i++) if (i != 4) i]);
+      final items = await probe
+          .scanObjects('dir', (j) => j['i'] as int)
+          .toList();
+      expect(items, [
+        for (var i = 0; i < 21; i++)
+          if (i != 4) i,
+      ]);
       expect(probe.peak, inInclusiveRange(2, 8));
     });
   });
@@ -120,7 +129,8 @@ void main() {
       final archive = Archive()
         ..addFile(ArchiveFile('a.txt', 4, [1, 2, 3, 4])..compress = false);
       final bytes = ZipEncoder().encode(archive)!;
-      final offset = 30 + bytes[26] + 256 * bytes[27] + bytes[28] + 256 * bytes[29];
+      final offset =
+          30 + bytes[26] + 256 * bytes[27] + bytes[28] + 256 * bytes[29];
       bytes[offset] ^= 1;
       final zip = File(p.join(root.path, 'test.zip'));
       await zip.writeAsBytes(bytes);

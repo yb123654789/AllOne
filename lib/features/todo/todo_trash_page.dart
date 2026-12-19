@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/deletion.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme.dart';
@@ -78,9 +79,11 @@ class TodoTrashPage extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    final removed = await ref
-        .read(todoListProvider.notifier)
-        .purgeTrash(before: before);
+    if (!context.mounted) return;
+    var removed = 0;
+    if (!await tryDelete(context, () async {
+      removed = await ref.read(todoListProvider.notifier).purgeTrash(before: before);
+    })) return;
     if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('已清理 $removed 条')));
@@ -213,7 +216,8 @@ class _TrashTile extends ConsumerWidget {
       ),
     );
     if (ok == true) {
-      await ref.read(todoListProvider.notifier).deleteItem(item.id);
+      if (!context.mounted) return;
+      if (!await tryDelete(context, () => ref.read(todoListProvider.notifier).deleteItem(item.id))) return;
     }
   }
 

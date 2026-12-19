@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:allone/core/storage/json_store.dart';
@@ -12,9 +13,9 @@ void main() {
   late ProviderContainer scope;
   setUp(() async {
     store = JsonStore(await Directory.systemTemp.createTemp('allone_edits'));
-    scope = ProviderContainer(overrides: [
-      jsonStoreProvider.overrideWith((ref) async => store),
-    ]);
+    scope = ProviderContainer(
+      overrides: [jsonStoreProvider.overrideWith((ref) async => store)],
+    );
   });
   tearDown(() async {
     scope.dispose();
@@ -28,20 +29,34 @@ void main() {
     });
     test('同月追加与重复流水按 ID 合并', () async {
       final n = scope.read(transactionListProvider.notifier);
-      await Future.wait(List.generate(16, (i) => n.addTransaction(Transaction(
-        id: '${i%12}', accountId:'a', date:'2026-01-01', type:TxType.expense, amount: 1,
-      ))));
-      expect((await store.read('ledger/transactions/a_2026-01.json'))!['records'],hasLength(12));
+      await Future.wait(
+        List.generate(
+          16,
+          (i) => n.addTransaction(
+            Transaction(
+              id: '${i % 12}',
+              accountId: 'a',
+              date: '2026-01-01',
+              type: TxType.expense,
+              amount: 1,
+            ),
+          ),
+        ),
+      );
+      expect(
+        (await store.read('ledger/transactions/a_2026-01.json'))!['records'],
+        hasLength(12),
+      );
     });
     test('损坏文件不会被当作空记录覆盖，修复后可再次打卡', () async {
       const path = 'habit/checkins/h.json';
       await store.writeText(path, '{');
       final n = scope.read(habitCheckinProvider.notifier);
-      await expectLater(n.checkin('h','2026-01-01'),throwsFormatException);
-      expect(await store.readText(path),'{');
+      await expectLater(n.checkin('h', '2026-01-01'), throwsFormatException);
+      expect(await store.readText(path), '{');
       await store.write(path, {});
-      await n.checkin('h','2026-01-01');
-      expect((await store.read(path))!.length,1);
+      await n.checkin('h', '2026-01-01');
+      expect((await store.read(path))!.length, 1);
     });
   });
 }

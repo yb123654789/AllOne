@@ -137,13 +137,20 @@ final diaryTemplateListProvider =
 String diaryMediaDir(String entryId) => 'diary/entries/$entryId/media';
 
 /// 保留完整列表供日历、筛选和导出使用。首页只解析已经请求的条目。
-final diaryPageProvider=FutureProvider.autoDispose.family<List<DiaryEntry>,int>((ref,count)async{
-  final store=await ref.watch(jsonStoreProvider.future);
-  final rows=await store.indexed('diary/entries',limit:count+1);
-  if(rows==null)return (await ref.watch(diaryListProvider.future)).take(count+1).toList();
-  try{
-    return rows.map(DiaryEntry.fromJson).toList();
-  }on TypeError{
-    return (await ref.watch(diaryListProvider.future)).take(count+1).toList();
-  }
-});
+final diaryPageProvider = FutureProvider.autoDispose
+    .family<List<DiaryEntry>, int>((ref, count) async {
+      final store = await ref.watch(jsonStoreProvider.future);
+      final rows = await store.indexed('diary/entries', limit: count + 1);
+      if (rows == null) {
+        return (await ref.watch(diaryListProvider.future))
+            .take(count + 1)
+            .toList();
+      }
+      try {
+        return rows.map(DiaryEntry.fromJson).toList();
+      } on TypeError {
+        return (await ref.watch(diaryListProvider.future))
+            .take(count + 1)
+            .toList();
+      }
+    });

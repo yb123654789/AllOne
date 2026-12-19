@@ -1,4 +1,5 @@
-﻿import 'dart:io';
+import 'dart:io';
+
 import '../../core/widgets/draft_editor.dart';
 
 import 'package:flutter/material.dart';
@@ -34,7 +35,8 @@ class NoteEntryEditPage extends ConsumerStatefulWidget {
   ConsumerState<NoteEntryEditPage> createState() => _NoteEntryEditPageState();
 }
 
-class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with WidgetsBindingObserver, DraftEditor<NoteEntryEditPage> {
+class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage>
+    with WidgetsBindingObserver, DraftEditor<NoteEntryEditPage> {
   /// 大文件阈值：超过则转外链引用（与日记一致）
   static const int largeFileThreshold = 50 * 1024 * 1024;
 
@@ -80,7 +82,7 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
   }
 
   @override
-  Future<void> saveFromKeyboard()=>_save();
+  Future<void> saveFromKeyboard() => _save();
 
   Future<void> _save() async {
     final title = _titleCtrl.text.trim();
@@ -94,34 +96,44 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
   }
 
   @override
-  String get draftPath=>'drafts/notes/${widget.topicId}/${widget.entry?.id??"new"}.json';
+  String get draftPath =>
+      'drafts/notes/${widget.topicId}/${widget.entry?.id ?? "new"}.json';
   @override
-  String get mediaPath=>noteMediaDir(widget.topicId,_entryId);
+  String get mediaPath => noteMediaDir(widget.topicId, _entryId);
   @override
-  List<TextEditingController> get fields=>[_titleCtrl,_plainCtrl];
+  List<TextEditingController> get fields => [_titleCtrl, _plainCtrl];
 
   @override
-  void restoreFields(Map<String,dynamic> data){
-    final e=NoteEntry.fromJson(data);
-    if(e.id.isEmpty || e.id.contains('/') || e.id.contains('\\') || (widget.entry!=null && widget.entry!.id!=e.id))throw const FormatException('草稿标识异常');
-    _entryId=e.id;
-    _titleCtrl.text=e.title;
-    _plainCtrl.text=e.plainText;
-    _tags..clear()..addAll(e.tags);
-    _media..clear()..addAll(e.media);
-    _locEnabled=e.locationStamp.enabled;
-    _locName=e.locationStamp.name;
-    _locLat=e.locationStamp.lat;
-    _locLng=e.locationStamp.lng;
-    _occurredAt=e.occurredAt;
+  void restoreFields(Map<String, dynamic> data) {
+    final e = NoteEntry.fromJson(data);
+    if (e.id.isEmpty ||
+        e.id.contains('/') ||
+        e.id.contains('\\') ||
+        (widget.entry != null && widget.entry!.id != e.id)) {
+      throw const FormatException('草稿标识异常');
+    }
+    _entryId = e.id;
+    _titleCtrl.text = e.title;
+    _plainCtrl.text = e.plainText;
+    _tags
+      ..clear()
+      ..addAll(e.tags);
+    _media
+      ..clear()
+      ..addAll(e.media);
+    _locEnabled = e.locationStamp.enabled;
+    _locName = e.locationStamp.name;
+    _locLat = e.locationStamp.lat;
+    _locLng = e.locationStamp.lng;
+    _occurredAt = e.occurredAt;
   }
 
   @override
-  Map<String,dynamic> snapshot()=>_entry().toJson();
+  Map<String, dynamic> snapshot() => _entry().toJson();
 
   NoteEntry _entry() {
-    final title=_titleCtrl.text;
-    final plain=_plainCtrl.text;
+    final title = _titleCtrl.text;
+    final plain = _plainCtrl.text;
     final now = DateTime.now();
     final existing = widget.entry;
     return NoteEntry(
@@ -145,8 +157,8 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
 
   @override
   Future<Object?> commitEntry() async {
-    final raw=_entry();
-    final entry=raw.copyWith(title:raw.title.trim());
+    final raw = _entry();
+    final entry = raw.copyWith(title: raw.title.trim());
     await ref.read(noteEntryListProvider(widget.topicId).notifier).save(entry);
     return entry;
   }
@@ -225,7 +237,7 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
     );
     final name = await MediaUtils.copyToDir(picked, dir);
     if (name != null && mounted) {
-            addedFile(name);
+      addedFile(name);
       setState(() {
         _media.add(MediaAttachment(type: type, file: name, size: size));
       });
@@ -249,7 +261,9 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
           if (name != null && mounted) {
             addedFile(name);
             setState(() {
-              _media.add(MediaAttachment(type: MediaType.audio, file: name, size: size));
+              _media.add(
+                MediaAttachment(type: MediaType.audio, file: name, size: size),
+              );
             });
             _toastAdded(MediaType.audio);
           }
@@ -270,7 +284,10 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
       p.join(store.root.path, noteMediaDir(widget.topicId, _entryId)),
     );
     if (!await dir.exists()) await dir.create(recursive: true);
-    final path = p.join(dir.path, '${DateTime.now().millisecondsSinceEpoch}_rec.m4a');
+    final path = p.join(
+      dir.path,
+      '${DateTime.now().millisecondsSinceEpoch}_rec.m4a',
+    );
     final started = await MediaUtils.startRecording(path);
     _recording = started;
     if (!started && mounted) {
@@ -288,62 +305,69 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
 
   @override
   Widget build(BuildContext context) {
-    return draftFrame(Scaffold(
-      appBar: AppBar(
-        title: Text(widget.entry == null ? '记一条' : '编辑记录'),
-        actions: [
-          ConstrainedBox(constraints:const BoxConstraints(maxWidth:104),child:draftLabel()),
-          IconButton(
-            onPressed: _save,
-            tooltip: '保存',
-            icon: const Icon(Icons.save_outlined),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          _buildTimeBar(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: TextField(
-              controller: _titleCtrl,
-              decoration: const InputDecoration(
-                hintText: '小标题（可留空，正文首行会当标题）',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+    return draftFrame(
+      Scaffold(
+        appBar: AppBar(
+          title: Text(widget.entry == null ? '记一条' : '编辑记录'),
+          actions: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 104),
+              child: draftLabel(),
             ),
-          ),
-          _buildStampsBar(),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            IconButton(
+              onPressed: _save,
+              tooltip: '保存',
+              icon: const Icon(Icons.save_outlined),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            _buildTimeBar(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: TextField(
-                controller: _plainCtrl,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                style: const TextStyle(fontSize: 16, height: 1.6),
+                controller: _titleCtrl,
                 decoration: const InputDecoration(
-                  hintText: '这次记的内容…（读书摘抄、练习心得、工作复盘都行）',
-                  filled: false,
+                  hintText: '小标题（可留空，正文首行会当标题）',
                   border: InputBorder.none,
+                  isDense: true,
+                ),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          ),
-          _buildAttachedStrip(),
-          _buildAttachmentBar(),
-        ],
+            _buildStampsBar(),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: TextField(
+                  controller: _plainCtrl,
+                  maxLines: null,
+                  expands: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: const TextStyle(fontSize: 16, height: 1.6),
+                  decoration: const InputDecoration(
+                    hintText: '这次记的内容…（读书摘抄、练习心得、工作复盘都行）',
+                    filled: false,
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+            ),
+            _buildAttachedStrip(),
+            _buildAttachmentBar(),
+          ],
+        ),
       ),
-    ));
+    );
   }
 
   /// 发生时间：可点日期 / 时间单独改，方便补记过去
   Widget _buildTimeBar() {
-    final isToday =
-        dateText(_occurredAt) == dateText(DateTime.now());
+    final isToday = dateText(_occurredAt) == dateText(DateTime.now());
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
       child: Wrap(
@@ -445,14 +469,26 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            _attachBtn(Icons.photo_outlined, '照片', () => _addMedia(MediaType.photo)),
+            _attachBtn(
+              Icons.photo_outlined,
+              '照片',
+              () => _addMedia(MediaType.photo),
+            ),
             _attachBtn(
               _recording ? Icons.stop_circle_outlined : Icons.mic_none,
               _recording ? '停止' : '录音',
               _toggleRecord,
             ),
-            _attachBtn(Icons.videocam_outlined, '视频', () => _addMedia(MediaType.video)),
-            _attachBtn(Icons.attach_file, '文件', () => _addMedia(MediaType.file)),
+            _attachBtn(
+              Icons.videocam_outlined,
+              '视频',
+              () => _addMedia(MediaType.video),
+            ),
+            _attachBtn(
+              Icons.attach_file,
+              '文件',
+              () => _addMedia(MediaType.file),
+            ),
           ],
         ),
       ),
@@ -470,7 +506,13 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
           children: [
             Icon(icon, color: AppTheme.primary, size: 22),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppTheme.textSecondary,
+              ),
+            ),
           ],
         ),
       ),
@@ -480,7 +522,8 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
   Future<void> _showTagDialog() async {
     // 汇总所有主题记录的标签，方便复用
     final allTags = <String>{..._tags};
-    final topics = ref.read(noteTopicListProvider).valueOrNull ?? const <NoteTopic>[];
+    final topics =
+        ref.read(noteTopicListProvider).valueOrNull ?? const <NoteTopic>[];
     for (final t in topics) {
       final entries = ref.read(noteEntryListProvider(t.id)).valueOrNull;
       if (entries == null) continue;
@@ -567,7 +610,10 @@ class _NoteEntryEditPageState extends ConsumerState<NoteEntryEditPage> with Widg
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('完成')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('完成'),
+            ),
           ],
         ),
       ),

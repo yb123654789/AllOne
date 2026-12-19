@@ -22,11 +22,8 @@ class NoteSearchHit {
 /// 跨主题搜索：主题（标题/简介）+ 所有主题下的记录（标题/正文/标签）。
 ///
 /// 长期积累后「记得写过但想不起在哪个主题」是常态，所以单独做了这一页。
-final noteSearchProvider =
-    FutureProvider.autoDispose.family<List<NoteSearchHit>, String>((
-      ref,
-      query,
-    ) async {
+final noteSearchProvider = FutureProvider.autoDispose
+    .family<List<NoteSearchHit>, String>((ref, query) async {
       final q = query.trim();
       if (q.isEmpty) return const [];
       var cancelled = false;
@@ -45,7 +42,11 @@ final noteSearchProvider =
         if (topicMatches(t, q)) hits.add(NoteSearchHit(topic: t));
         final dir = noteEntriesDir(t.id);
         final matched = <NoteEntry>[];
-        await for (final e in store.indexedObjects(dir, NoteEntry.fromJson,query:q)) {
+        await for (final e in store.indexedObjects(
+          dir,
+          NoteEntry.fromJson,
+          query: q,
+        )) {
           if (cancelled) return const [];
           if (entryMatches(e, q)) matched.add(e);
         }
@@ -163,7 +164,9 @@ class _NotesSearchPageState extends ConsumerState<NotesSearchPage> {
                   ),
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => NoteTopicPage(topicId: h.topic.id)),
+              MaterialPageRoute(
+                builder: (_) => NoteTopicPage(topicId: h.topic.id),
+              ),
             ),
           ),
         );
@@ -193,7 +196,8 @@ class _NotesSearchPageState extends ConsumerState<NotesSearchPage> {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => NoteEntryDetailPage(topicId: h.topic.id, entry: e),
+                builder: (_) =>
+                    NoteEntryDetailPage(topicId: h.topic.id, entry: e),
               ),
             ),
           ),

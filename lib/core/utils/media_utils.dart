@@ -1,5 +1,7 @@
 import 'dart:io';
+
 import '../storage/vault.dart';
+
 import 'package:path/path.dart' as p;
 
 import 'package:audioplayers/audioplayers.dart';
@@ -32,7 +34,7 @@ class MediaUtils {
     final name =
         '${DateTime.now().millisecondsSinceEpoch}_${src.uri.pathSegments.last}';
     final dest = File('${destDir.path}${Platform.pathSeparator}$name');
-    await Vault.copyMedia(src,dest);
+    await Vault.copyMedia(src, dest);
     if (_recorded.remove(src.path)) await src.delete();
     return name;
   }
@@ -66,7 +68,7 @@ class MediaUtils {
   /// 开始录音到指定路径。返回是否真正开始（无权限时返回 false）。
   static Future<bool> startRecording(String path) async {
     if (!await _rec.hasPermission()) return false;
-    path = p.join((await Vault.temp()).path,p.basename(path));
+    path = p.join((await Vault.temp()).path, p.basename(path));
     _recorded.add(path);
     await _rec.start(
       const RecordConfig(encoder: AudioEncoder.aacLc),

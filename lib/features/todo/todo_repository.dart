@@ -14,26 +14,34 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
 
   Future<void> _pending = Future.value();
 
-  final _owners=<String,String>{};
-  void _register(TodoItem item,String root){
-    _owners[item.id]=root;
-    for(final child in item.children){_register(child,root);}
+  final _owners = <String, String>{};
+  void _register(TodoItem item, String root) {
+    _owners[item.id] = root;
+    for (final child in item.children) {
+      _register(child, root);
+    }
   }
 
   Future<List<TodoItem>> _locate(String? id) async {
-    final root=_owners[id];
-    if(root!=null){
-      final store=await ref.read(jsonStoreProvider.future);
-      final json=await store.readForEdit('$_dir/$root.json');
-      if(json!=null){
-        final item=TodoItem.fromJson(json);
-        if(item.id==root && (id==root||_findParentId([item],id!)!=null))return [item];
+    final root = _owners[id];
+    if (root != null) {
+      final store = await ref.read(jsonStoreProvider.future);
+      final json = await store.readForEdit('$_dir/$root.json');
+      if (json != null) {
+        final item = TodoItem.fromJson(json);
+        if (item.id == root &&
+            (id == root || _findParentId([item], id!) != null)) {
+          return [item];
+        }
       }
     }
     return _allFromDisk();
   }
 
-  Future<T> _edit<T>(Future<T> Function(List<TodoItem>) change,{String? target}) {
+  Future<T> _edit<T>(
+    Future<T> Function(List<TodoItem>) change, {
+    String? target,
+  }) {
     final result = _pending.then((_) async => change(await _locate(target)));
     // 单次失败交给调用方处理，不能阻断队列中的后续操作。
     _pending = result.then<void>((_) {}, onError: (Object _) {});
@@ -57,9 +65,11 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
   /// 从磁盘读全部顶层待办
   Future<List<TodoItem>> _allFromDisk() async {
     final store = await ref.read(jsonStoreProvider.future);
-    final list=await store.scanObjects(_dir, TodoItem.fromJson).toList();
+    final list = await store.scanObjects(_dir, TodoItem.fromJson).toList();
     _owners.clear();
-    for(final top in list){_register(top,top.id);}
+    for (final top in list) {
+      _register(top, top.id);
+    }
     return list;
   }
 
@@ -174,7 +184,7 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
         if (t.order >= order) t.copyWith(order: t.order + 1),
       item.copyWith(order: order),
     ]);
-  },target:item.id);
+  }, target: item.id);
 
   /// 顶层条目才有独立文件和附件目录，子任务只需更新父节点。
   Future<void> deleteItem(String id) => _edit((tree) async {
@@ -191,7 +201,7 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
         children: parent.children.where((c) => c.id != id).toList(),
       ),
     );
-  },target:id);
+  }, target: id);
 
   Future<void> setStatus(String id, TodoStatus status) => _edit((tree) async {
     await _update(
@@ -200,15 +210,15 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
       (e) => e.copyWith(status: status, updatedAt: DateTime.now()),
       completeParents: status == TodoStatus.done,
     );
-  },target:id);
+  }, target: id);
 
   Future<void> archiveItem(String id) => _edit((tree) async {
     await _update(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.archived));
-  },target:id);
+  }, target: id);
 
   Future<void> restoreItem(String id) => _edit((tree) async {
     await _update(tree, id, (e) => _withSubtreeStatus(e, TodoStatus.pending));
-  },target:id);
+  }, target: id);
 
   Future<void> addChild(String parentId, TodoItem child) => _edit((tree) async {
     await _update(
@@ -219,7 +229,7 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
         updatedAt: DateTime.now(),
       ),
     );
-  },target:parentId);
+  }, target: parentId);
 
   /// 只删除明确选中的顶层条目和附件。读取失败的文件原样保留。
   Future<int> purgeTrash({DateTime? before}) => _edit((tree) async {
@@ -300,17 +310,22 @@ class TodoListNotifier extends AsyncNotifier<List<TodoItem>> {
         await store.delete('$_dir/$id.json');
         await store.deleteDirectory(todoMediaDir(id));
       }
-      final current=state.valueOrNull;
-      if(current==null || state.isLoading){
+      final current = state.valueOrNull;
+      if (current == null || state.isLoading) {
         ref.invalidateSelf();
-      }else{
-        final touched={...removedIds,...changed.map((e)=>e.id)};
-        _owners.removeWhere((_,root)=>touched.contains(root));
-        for(final top in changed){_register(top,top.id);}
-        final next=[...current.where((e)=>!touched.contains(e.id)),...changed];
-        state=AsyncData(sortTodos(next,await _mode()));
+      } else {
+        final touched = {...removedIds, ...changed.map((e) => e.id)};
+        _owners.removeWhere((_, root) => touched.contains(root));
+        for (final top in changed) {
+          _register(top, top.id);
+        }
+        final next = [
+          ...current.where((e) => !touched.contains(e.id)),
+          ...changed,
+        ];
+        state = AsyncData(sortTodos(next, await _mode()));
       }
-    }catch(_){
+    } catch (_) {
       ref.invalidateSelf();
       rethrow;
     }
