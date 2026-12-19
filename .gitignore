@@ -78,3 +78,5 @@ app.*.map.json
 *.pfx
 *.seed
 key.properties
+*.dpapi
+AllOne-Signing-Private/

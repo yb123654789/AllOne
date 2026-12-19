@@ -92,11 +92,27 @@ flutter analyze       # 静态分析
 
 ### 5.6 Android 签名迁移
 
+本次 2.0.0+8 采用本机签名。新密钥保留在项目外的 Windows 加密目录。禁止把密钥、DPAPI 文件、离线备份或密码加入 Git、上传到工作流或写入日志。后续版本必须沿用这套密钥。
+
+1. 从已审核的提交运行 [本机签名构建](../.github/workflows/local-signing.yml)。云端读取 [更新公钥](../tool/update-public.txt) 并分别编译。Android 中间包只使用一次性证书，不能直接安装。Windows 作业用 1.4.0 安装器实测升级。
+2. 同时核对提交、工作流运行号和三个 Actions 压缩包的 SHA-256。将 Windows 两个文件解压至暂存目录。按 00、01 的顺序以二进制拼接两个解压后的分片，命名为 `intermediate.apk`。从对应的两份构建日志独立取得原始 APK、EXE、ZIP 三个 SHA-256。
+3. 使用 JDK 17、Android Build Tools 36 和 PowerShell 运行 [本机签名脚本](../tool/Sign-Local.ps1)。`$keys` 指向本机的密钥目录，`$legacy` 是保留旧版配置的 android 目录，`$dest` 必须是尚不存在的新目录。脚本会核对原始文件、包名、版本、两张证书与更新公钥。任一步出错均需丢弃未完成的候选包。
+
+```powershell
+./tool/Sign-Local.ps1 -KeyDirectory $keys -LegacyAndroid $legacy -BuildTools $tools -Staging $stage -Output $dest -ApkHash $apkHash -SetupHash $exeHash -ZipHash $zipHash
+```
+
+4. 新 Android 证书的 SHA-256 为 `4067d512115b2e1651531ca6b81d6e6dcb0f2c4dde9b3a401fa39526b53804ba`。旧证书只保留迁移已有数据所需的轮换能力。API 32 及以下仍依赖已公开的旧签名，不能仅凭该证书确认来源。API 33 起验证新证书。三件安装文件分别附带 Ed25519 更新签名，Windows 的 .sig 用于应用内校验，不代表系统 Authenticode 签名。
+5. 首次覆盖前使用 `./tool/Sign-Local.ps1 -KeyDirectory $keys -BackupFile $usbFile`，在本机控制台设置独立密码。目标应为可拔出的离线介质上的新文件。脚本写入加密 PKCS12 后重新读取并逐项核对。请分开存放密码与介质，保留旧密钥库及说明。仅复制 DPAPI 文件无法保证重装系统后恢复。
+6. 备份、实机升级和发布审批完成前不得推送正式标签或发布。交付内容仅包括 APK、EXE、ZIP、对应的三个 .sig 和 SHA256SUMS.txt。
+
+以下为可选的托管签名流程。本次未使用，不要为了启用该流程而重新生成密钥或上传本机密钥库。
+
 旧密钥已经公开，不可继续作为新版本唯一的信任依据。不要将密钥或密码提交到仓库。正式发布前在离线环境备份新密钥，用已发布的 1.4.0 APK 和独立保存的新证书核对 SHA-256 指纹。在 GitHub 的受保护环境 `release` 配置两组 Secrets，前缀为 `OLD_` 和 `NEW_`，每组包含 `JKS_BASE64`、`PASS`、`ALIAS`、`CERT_SHA256`（十六进制无冒号）以及可选的独立 `KEY_PASS`。
 
 构建脚本以 API 33 为轮换起点，旧系统仍需旧签名。候选包必须在隔离设备上从正式 1.4.0 原地升级并核对数据。密钥已外泄的旧设备仍有风险。历史提交中的材料不会因从分支删除而失效。
 
-### 5.7 Windows 发布准备
+### 5.7 托管签名环境准备（可选）
 
 请用受信任的离线位置保存两套 Android 签名材料和独立更新签名种子。不要把它们放在项目内，不要通过聊天、日志或普通附件传递。新密钥和旧密钥均须由项目所有者保管。旧签名指纹可与已发布的 [1.4.0 APK](https://github.com/yb123654789/AllOne/releases/tag/v1.4.0) 交叉核对。
 
@@ -135,6 +151,8 @@ dart run tool/sign_update.dart generate E:\AllOneKeys\update.seed
 - 在受控测试机上使用官方 1.4.0 和有正式签名的候选包。逐项检查记录列表、排序、附件、设置、更新提示、冷启动与二次启动。取消更新或者签名不匹配时应继续使用原版，不要卸载。
 
 ## 7. 发布与更新
+
+本次按第 5.6 节在本机完成签名。以下涉及受保护环境和自动草稿的步骤仅适用于托管签名。
 
 1. 确认项目版本与 Android 构建号递增。安装包脚本的版本在流水线中从 pubspec.yaml 提取。
 2. 确认受保护环境已有发布凭据。通过手动构建检查平台产物，手动构建本身不面向用户发布。
