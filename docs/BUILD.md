@@ -35,6 +35,8 @@ flutter run -d <device-id>
 
 ## 3. 打包发布
 
+下面是 Flutter 原生构建命令。**直接执行这些命令生成的包未经过发布流水线的签名轮换、验签与升级验收，不能拿来替换正在使用的 1.4.0。** 2.0.0 正式候选包的签名步骤见第 5.6 节和第 7 节。
+
 ```bash
 # Android APK
 flutter build apk --release
@@ -94,17 +96,48 @@ flutter analyze       # 静态分析
 
 构建脚本以 API 33 为轮换起点，旧系统仍需旧签名。候选包必须在隔离设备上从正式 1.4.0 原地升级并核对数据。密钥已外泄的旧设备仍有风险。历史提交中的材料不会因从分支删除而失效。
 
-## 6. 数据目录
+### 5.7 Windows 发布准备
 
-- 应用数据保存在系统文档目录的 `AllOneData/`。
-- 备份：设置页 → 导出备份 zip → 复制到 U 盘。
-- 恢复：设置页 → 从备份恢复。
+请用受信任的离线位置保存两套 Android 签名材料和独立更新签名种子。不要把它们放在项目内，不要通过聊天、日志或普通附件传递。新密钥和旧密钥均须由项目所有者保管。旧签名指纹可与已发布的 [1.4.0 APK](https://github.com/yb123654789/AllOne/releases/tag/v1.4.0) 交叉核对。
 
-## 7. 发布与更新链路
+| 项目 | SHA-256 |
+| --- | --- |
+| 正式 1.4.0 APK | 6e0608c2148ca841cb257945ff50a56caec5cc33989dd8ed555ceb3f257b1bfb |
+| 正式 1.4.0 签名证书 | 45276a032cd56ef896a82940749d393bd3d8f73f563200321a149c1dc921693a |
 
-| 环节 | 做法 |
-|------|------|
-| 版本号 | 改 `pubspec.yaml` 的 `version: X.Y.Z+build`，并同步 `installer/AllOne_setup.iss` 的 `MyAppVersion` |
-| 发布 | 推送 `v*` 标签触发 CI，产物进 GitHub Releases（见 [release/README.md](../release/README.md)） |
-| 应用内更新 | 应用启动时（每天最多一次）与「设置 → 检查更新」都会查询 GitHub Releases 最新版本；发现新版本可**在应用内下载并覆盖安装** |
-| 数据安全 | 安装包只覆盖程序文件；`文档\AllOneData` 不动。安装包卸载时**默认保留**数据，只有明确选择「是」才彻底删除 |
+仅首次建立新凭据时运行下面的命令。若已有新密钥，请沿用已有凭据。示例使用已准备好的加密移动盘和仓库外目录。keytool 会交互式要求设置密码。
+
+```powershell
+keytool -genkeypair -keystore E:\AllOneKeys\new.jks -storetype JKS -alias allone-v2 -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=AllOne"
+keytool -list -v -keystore E:\AllOneKeys\new.jks -alias allone-v2
+dart run tool/sign_update.dart generate E:\AllOneKeys\update.seed
+```
+
+在 GitHub 中配置环境和变量时，先限制 release 环境的发布权限和受信任分支、标签。配置前请检查待运行工作流的提交版本。
+
+| 名称 | 位置 | 内容 |
+| --- | --- | --- |
+| UPDATE_PUBLIC_KEY | 仓库 Actions Variable | 上述命令输出的公钥，去掉变量名前缀 |
+| UPDATE_PRIVATE_SEED | release 环境 Secret | update.seed 的 Base64 文本，不再二次编码 |
+| OLD_JKS_BASE64、NEW_JKS_BASE64 | release 环境 Secrets | 对各个密钥库的文件字节进行 Base64 编码 |
+| OLD_ALIAS、NEW_ALIAS | 同上 | 对应密钥别名 |
+| OLD_PASS、NEW_PASS | 同上 | 各自的密钥库密码 |
+| OLD_KEY_PASS、NEW_KEY_PASS | 同上 | 密钥密码与库密码不同才需要填写 |
+| OLD_CERT_SHA256、NEW_CERT_SHA256 | 同上 | 证书 SHA-256，去掉冒号，转为小写 |
+
+生成新版本后保留密钥和对照指纹。更新公钥嵌入客户端，不能在普通版本迭代时任意更换。旧 Android 签名私钥已经外泄，旧证书不能作为更新包的唯一校验依据。
+
+## 6. 数据与验证
+
+- 使用开发数据目录运行测试。避免在真实用户目录中试装开发包。
+- 运行 `flutter analyze` 和 `flutter test --reporter expanded`。另用 `flutter test tool/storage_benchmark.dart` 测试独立临时目录中的一万条记录和 32 MiB 附件。
+- 候选工作流仅使用临时 Android 签名。Windows 升级脚本仅在干净的 GitHub 托管虚拟机上运行。Android 脚本仅在一次性模拟器上运行。它们不生成可供正式用户安装的候选签名。
+- 在受控测试机上使用官方 1.4.0 和有正式签名的候选包。逐项检查记录列表、排序、附件、设置、更新提示、冷启动与二次启动。取消更新或者签名不匹配时应继续使用原版，不要卸载。
+
+## 7. 发布与更新
+
+1. 确认项目版本与 Android 构建号递增。安装包脚本的版本在流水线中从 pubspec.yaml 提取。
+2. 确认受保护环境已有发布凭据。通过手动构建检查平台产物，手动构建本身不面向用户发布。
+3. 使用与版本一致的标签才会触发统一草稿流程。两端构建全部成功后，校验三个产物和各自的 Ed25519 签名，生成 SHA256SUMS 并汇总到同一份草稿。草稿需经项目所有者验收后发布。
+4. 正式渠道只读取最新稳定发布。构建时显式指定 `--dart-define=ALLONE_PREVIEW=true` 才会同时检查预发布列表。测试发布使用独立的三段数字版本号，并在 GitHub 标记为预发布。
+5. 旧版 1.4.0 无法补装新版的独立验签逻辑。首次升级时需通过可信发布来源核对安装包；2.0.0 及以后的更新器才会自行验签、建立恢复点并启动安装。
