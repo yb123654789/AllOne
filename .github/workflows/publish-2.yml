@@ -1,0 +1,120 @@
+name: Publish verified AllOne 2.0.1
+on:
+  push:
+    branches: [release/publish-2.0.1]
+    paths: ['.github/workflows/publish-2.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency: allone-publish-2
+jobs:
+  signed-upgrade:
+    if: github.repository == 'yb123654789/AllOne'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 36
+            legacy: '1.4.0'
+          - api: 33
+            legacy: '1.4.0'
+          - api: 36
+            legacy: '2.0.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch original build by exact artifact IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/50501336940 --jq '.head_sha+":"+ .conclusion')" = '63d5d553302a6501ea00f2ec71325d389047a077:success'
+          mkdir stage
+          for id in 17315410609 17314824892 17315595648; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$id.zip"
+          done
+          sha256sum -c artifact-checksums.txt
+          for id in 17315410609 17314824892 17315595648; do unzip -q "$id.zip" -d stage; done
+      - name: Reassemble identical signed files and verify
+        run: |
+          set -euo pipefail
+          python3 assemble.py
+          node verify.cjs publish tool/update-public.txt
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose publish/AllOne-v2.0.1.apk
+          test "$(ls -1 publish | wc -l)" = 7
+      - name: Fetch signed 1.4.0 and 2.0.0
+        run: |
+          set -euo pipefail
+          LEGACY_COPY="$RUNNER_TEMP/legacy.apk" bash tool/check_legacy.sh
+          curl -fsSL --retry 3 https://github.com/yb123654789/AllOne/releases/download/v2.0.0/AllOne-v2.0.0.apk -o "$RUNNER_TEMP/broken.apk"
+          echo "22c544488fb7cb7be51190ec65a06a6b0ae9c78d7ad9058dbd4d5d0c63b1cac7  $RUNNER_TEMP/broken.apk" | sha256sum -c -
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Exercise original signed APKs
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash tool/verify_201.sh ${{ matrix.legacy }}
+  publish:
+    needs: signed-upgrade
+    if: github.repository == 'yb123654789/AllOne'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch original build by exact artifact IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/50501336940 --jq '.head_sha+":"+ .conclusion')" = '63d5d553302a6501ea00f2ec71325d389047a077:success'
+          mkdir stage
+          for id in 17315410609 17314824892 17315595648; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$id.zip"
+          done
+          sha256sum -c artifact-checksums.txt
+          for id in 17315410609 17314824892 17315595648; do unzip -q "$id.zip" -d stage; done
+      - name: Reassemble identical signed files and verify
+        run: |
+          set -euo pipefail
+          python3 assemble.py
+          node verify.cjs publish tool/update-public.txt
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose publish/AllOne-v2.0.1.apk
+          test "$(ls -1 publish | wc -l)" = 7
+      - name: Upload draft, compare downloads, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: yb123654789/AllOne
+          TARGET: 63d5d553302a6501ea00f2ec71325d389047a077
+        run: |
+          set -euo pipefail
+          tag=v2.0.1
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v2.0.0
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$TARGET" --title "AllOne 2.0.1" --notes-file notes.md --draft
+          fi
+          test "$(gh release view "$tag" --json isDraft,targetCommitish --jq '.isDraft and (.targetCommitish=="63d5d553302a6501ea00f2ec71325d389047a077")')" = true
+          if [ "$(gh release view "$tag" --json assets --jq '.assets|length')" = 0 ]; then
+            gh release upload "$tag" publish/*
+          fi
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 7
+          gh release download "$tag" --dir downloaded
+          for f in publish/*; do cmp "$f" "downloaded/$(basename "$f")"; done
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url,isDraft,isPrerelease,tagName
