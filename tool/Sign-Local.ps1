@@ -19,9 +19,9 @@ $vault=Join-Path $KeyDirectory 'AllOne.p12'
 $protected=Join-Path $KeyDirectory 'AllOne.dpapi'
 $helper=Join-Path $PSScriptRoot 'LocalUpdate.java'
 $public=Join-Path $PSScriptRoot 'update-public.txt'
-$apkName='AllOne-v2.0.0.apk'
-$setupName='AllOne_Setup_v2.0.0.exe'
-$zipName='AllOne-v2.0.0-Windows.zip'
+$apkName='AllOne-v2.0.1.apk'
+$setupName='AllOne_Setup_v2.0.1.exe'
+$zipName='AllOne-v2.0.1-Windows.zip'
 
 function Invoke-ApkTool {
     & java -jar $jar @args
@@ -43,7 +43,7 @@ if (!$BackupFile) {
     Assert-FileDigest $inputZip $ZipHash
     Assert-FileDigest $inputExe $SetupHash
     $manifest=& (Join-Path $BuildTools 'aapt2.exe') dump badging $inputApk
-    if ($LASTEXITCODE -ne 0 -or !$manifest[0].StartsWith("package: name='com.allone.allone' versionCode='8' versionName='2.0.0' ")) {
+    if ($LASTEXITCODE -ne 0 -or !$manifest[0].StartsWith("package: name='com.allone.allone' versionCode='9' versionName='2.0.1' ")) {
         throw 'Wrong package or version'
     }
     Invoke-ApkTool verify $inputApk
@@ -87,9 +87,19 @@ try {
     $old=@('--ks',$legacyFile,'--ks-key-alias',$props.keyAlias,'--ks-pass','env:ALLONE_OLD_STORE','--key-pass','env:ALLONE_OLD_KEY')
     $new=@('--ks',$vault,'--ks-key-alias','allone-v2','--ks-pass','env:ALLONE_LOCAL_PASS','--key-pass','env:ALLONE_LOCAL_PASS')
     $lineage=Join-Path $root 'lineage.bin'
-    Invoke-ApkTool rotate --out $lineage --old-signer @old --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false --new-signer @new
+    # Android checks PERMISSION for the existing AndroidX receiver permission on upgrade (-112).
+    $declared=@(& (Join-Path $BuildTools 'aapt2.exe') dump permissions $inputApk | Where-Object { $_ -match '^permission:' })
+    if ($LASTEXITCODE -ne 0 -or $declared.Count -ne 1 -or $declared[0].Trim() -ne 'permission: com.allone.allone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION') {
+        throw 'Review any custom signature permission before signing'
+    }
+    Invoke-ApkTool rotate --out $lineage --old-signer @old --set-installed-data true --set-shared-uid false --set-permission true --set-rollback false --set-auth false --new-signer @new
     Assert-FileDigest $inputApk $ApkHash
     Invoke-ApkTool sign --rotation-min-sdk-version 33 --lineage $lineage @old --next-signer @new --out $apk $inputApk
+    $chain=(Invoke-ApkTool lineage --in $apk --print-certs) -join [Environment]::NewLine
+    $legacySection=($chain -split 'Signer #2 in lineage')[0]
+    if ($legacySection -notmatch $oldCert -or $legacySection -notmatch 'Has permission capability\s*:\s*true' -or $legacySection -notmatch 'Has installed data capability\s*:\s*true' -or $legacySection -notmatch 'Has rollback capability\s*:\s*false') {
+        throw 'Unexpected signing lineage capabilities'
+    }
     foreach ($api in 32,33,36) {
         $expected=if ($api -eq 32) { $oldCert } else { $newCert }
         $verification=Invoke-ApkTool verify --verbose --print-certs --min-sdk-version $api --max-sdk-version $api $apk

@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           key=$(tr -d '\r\n' < tool/update-public.txt)
           [[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]]
-          grep -Eq '^version: 2\.0\.0\+8[[:space:]]*$' pubspec.yaml
+          grep -Eq '^version: 2\.0\.1\+9[[:space:]]*$' pubspec.yaml
           echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
           mkdir staging
       - run: flutter pub get --enforce-lockfile
@@ -44,8 +44,8 @@ jobs:
           flutter build windows --release "--dart-define=UPDATE_PUBLIC_KEY=$env:UPDATE_PUBLIC_KEY"
           if ($LASTEXITCODE) { throw 'Windows 构建失败' }
           ./tool/upgrade_windows.ps1
-          Copy-Item installer/output/AllOne_Setup_v2.0.0.exe staging/
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath staging/AllOne-v2.0.0-Windows.zip
+          Copy-Item installer/output/AllOne_Setup_v2.0.1.exe staging/
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath staging/AllOne-v2.0.1-Windows.zip
           Get-FileHash staging/* | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" }
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -67,7 +67,7 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
           "$tools" dump badging "$apk" > "$RUNNER_TEMP/badging"
-          grep -F "package: name='com.allone.allone' versionCode='8' versionName='2.0.0'" "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.allone.allone' versionCode='9' versionName='2.0.1'" "$RUNNER_TEMP/badging"
           sha256sum "$apk"
           split -n 2 -d "$apk" staging/apk.part
       - uses: actions/upload-artifact@v4

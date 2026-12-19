@@ -17,8 +17,8 @@ first=$(grep -m1 -E 'firstInstallTime=|firstInstallTime:' <<< "$before")
 adb install -r build/app/outputs/flutter-apk/app-release.apk
 start_app
 after=$(read_package)
-grep -F 'versionName=2.0.0' <<< "$after"
+grep -F 'versionName=2.0.1' <<< "$after"
 grep -F "$first" <<< "$after"
 adb shell am force-stop "$package"
 start_app
-echo 'Android 16 test keys: 1.4.0 -> 2.0.0 in-place install and restart passed'
+echo 'Android 16 test keys: 1.4.0 -> 2.0.1 in-place install and restart passed'

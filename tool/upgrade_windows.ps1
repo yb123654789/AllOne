@@ -27,13 +27,13 @@ if (-not (Test-Path $compiler)) {
   choco install innosetup --no-progress -y
   $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 }
-& $compiler '/DMyAppVersion=2.0.0' 'installer\AllOne_setup.iss'
+& $compiler '/DMyAppVersion=2.0.1' 'installer\AllOne_setup.iss'
 if ($LASTEXITCODE -ne 0) { throw '安装器编译失败' }
-Install-AllOneCandidate (Resolve-Path 'installer\output\AllOne_Setup_v2.0.0.exe').Path 1
+Install-AllOneCandidate (Resolve-Path 'installer\output\AllOne_Setup_v2.0.1.exe').Path 1
 for ($i=0; $i -lt 45 -and -not (Test-Path "$root\.schema"); $i++) { Start-Sleep 1 }
 if (-not (Test-Path "$root\.schema")) { throw '应用未重启或未完成首次迁移' }
 foreach ($path in $hashes.Keys) {
   if ((Get-FileHash $path).Hash -ne $hashes[$path]) { throw '文件内容改变' }
 }
 if (-not (Test-Path "$root.recovery")) { throw '缺少恢复点' }
-Write-Host '1.4.0 -> 2.0.0 upgrade: 18 files preserved, launch and checkpoint passed.'
+Write-Host '1.4.0 -> 2.0.1 upgrade: 18 files preserved, launch and checkpoint passed.'
