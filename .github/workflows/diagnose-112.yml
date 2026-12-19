@@ -1,0 +1,33 @@
+name: Diagnose Android -112
+on:
+  push:
+    branches: [release/publish-2.0.1]
+    paths: ['.github/workflows/diagnose-112.yml']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch signed 1.4.0 and 2.0.0
+        run: |
+          set -euo pipefail
+          LEGACY_COPY="$RUNNER_TEMP/legacy.apk" bash tool/check_legacy.sh
+          curl -fsSL --retry 3 https://github.com/yb123654789/AllOne/releases/download/v2.0.0/AllOne-v2.0.0.apk -o "$RUNNER_TEMP/broken.apk"
+          echo "22c544488fb7cb7be51190ec65a06a6b0ae9c78d7ad9058dbd4d5d0c63b1cac7  $RUNNER_TEMP/broken.apk" | sha256sum -c -
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Exercise original signed APKs
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: REPRO_ONLY=1 bash tool/check_signed_upgrade.sh
