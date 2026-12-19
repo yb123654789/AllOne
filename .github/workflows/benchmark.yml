@@ -1,0 +1,28 @@
+name: Storage benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/storage-reliability]
+    paths:
+      - 'tool/storage_benchmark.dart'
+      - '.github/workflows/benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.1'
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --reporter expanded tool/storage_benchmark.dart

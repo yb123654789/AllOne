@@ -70,3 +70,11 @@ app.*.map.json
 /release/**/*.exe
 /installer/output/
 
+
+# 本地发布凭据只在仓库外保存
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.seed
+key.properties
