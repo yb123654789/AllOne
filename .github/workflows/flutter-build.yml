@@ -2,7 +2,7 @@ name: Build & Release AllOne
 
 # 云编译 + 自动发布：
 #   - 推送 main：构建 Windows / Android 产物，上传到 Actions Artifacts（供下载）
-#   - 推送 v* 标签（如 v1.0.0）：构建并自动发布到 GitHub Releases
+#   - 推送 v* 标签（如 v1.0.0）：构建、校验并汇总到同一份草稿
 #   - 也可在 Actions 页手动触发（workflow_dispatch）
 on:
   push:
@@ -10,9 +10,9 @@ on:
     tags: ['v*']
   workflow_dispatch: # 手动触发；ref 可填已有标签（如 v1.2.0）以补齐该发布的产物
 
-# 发布到 Releases 需要写权限
+# 构建作业只读，仅汇总草稿的作业可写。
 permissions:
-  contents: write
+  contents: read
 
 env:
   UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: 安装 Flutter
         uses: subosito/flutter-action@v2
@@ -36,6 +38,8 @@ jobs:
       - name: 获取依赖
         run: flutter pub get
 
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
       - name: 构建 Windows 版
         run: |
           if (-not $env:UPDATE_PUBLIC_KEY) { throw "未配置更新公钥" }
@@ -111,16 +115,6 @@ jobs:
             installer/output/AllOne_Setup_*.exe*
             build/windows/x64/runner/Release/*.zip.sig
 
-      - name: 发布到 GitHub Releases（仅 tag 触发）
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          files: |
-            build/windows/x64/runner/Release/*.zip
-            installer/output/AllOne_Setup_*.exe*
-            build/windows/x64/runner/Release/*.zip.sig
-
   # —— Android APK ——
   build-android:
     environment: release
@@ -129,6 +123,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: 安装 Java
         uses: actions/setup-java@v4
@@ -198,11 +194,47 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AllOne-Android
-          path: build/app/outputs/flutter-apk/*.apk*
+          path: |
+            build/app/outputs/flutter-apk/AllOne-v*.apk
+            build/app/outputs/flutter-apk/AllOne-v*.apk.sig
 
-      - name: 发布到 GitHub Releases（仅 tag 触发）
-        if: startsWith(github.ref, 'refs/tags/v')
+  release-draft:
+    name: 校验两端产物并创建统一草稿
+    needs: [build-windows, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.1'
+          cache: true
+      - run: flutter pub get
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: 校验版本号、文件名及签名文件
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+)\+.*/\1/p' pubspec.yaml)
+          test -n "$version" && test "$GITHUB_REF_NAME" = "v$version" || exit 1
+          mkdir verified
+          for name in "AllOne-v$version.apk" "AllOne_Setup_v$version.exe" "AllOne-v$version-Windows.zip"; do
+            mapfile -t paths < <(find artifacts -type f -name "$name")
+            test "${#paths[@]}" = 1
+            source="${paths[0]}"
+            test -s "$source" && test -s "$source.sig" || exit 1
+            cp "$source" "$source.sig" verified/
+          done
+          dart run tool/sign_update.dart verify verified/*.apk verified/*.exe verified/*.zip
+          (cd verified && sha256sum * > SHA256SUMS)
+      - name: 创建草稿，等待真机验收
         uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: build/app/outputs/flutter-apk/*.apk*
+          fail_on_unmatched_files: true
+          files: verified/*

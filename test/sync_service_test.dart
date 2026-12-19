@@ -27,6 +27,10 @@ void main() {
         d.vault.open(record(d), path).transform(utf8.decoder).join();
     Future<bool?> unexpected(String name, bool local, bool other) async =>
         fail('意外冲突');
+    const media = 'diary/one/media/image.bin';
+    File attachment(SyncService d) => File('${d.root.path}/$media');
+    await attachment(a).parent.create(recursive: true);
+    await a.vault.seal(Stream.value([1, 2, 3]), attachment(a), media);
     await write(a, 1);
     await a.export();
     await b.merge(a, unexpected);
@@ -45,17 +49,21 @@ void main() {
     await b.export();
     await a.merge(b, unexpected);
     await record(a).delete();
+    await attachment(a).delete();
     await a.export();
-    await write(b, 4);
+    const withFile = '{"n":4,"media":[{"file":"image.bin"}]}';
+    await b.vault.seal(Stream.value(utf8.encode(withFile)), record(b), path);
     await b.merge(a, (_, local, other) async {
       expect(other, isTrue);
       return false;
     });
     await b.export();
     await a.merge(b, unexpected);
-    expect(await read(a), '{"n":4}');
+    expect(await read(a), withFile);
+    expect(await a.vault.open(attachment(a), media).expand((c) => c).toList(), [1, 2, 3]);
     await write(b, 5);
     await expectLater(a.merge(b, unexpected), throwsFormatException);
-    expect(await read(a), '{"n":4}');
+    expect(await read(a), withFile);
+    expect(await a.vault.open(attachment(a), media).expand((c) => c).toList(), [1, 2, 3]);
   });
 }

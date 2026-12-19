@@ -7,9 +7,29 @@ import 'package:uuid/uuid.dart';
 /// 同一 isolate 内，同一路径按调用顺序执行，其他文件之间互不阻塞。
 final _pending = <String, Future<void>>{};
 
+String? _switching;
+
+/// 仅在两次同盘重命名之间封锁目录。已有未完成写入时放弃切换，避免覆盖新记录。
+Future<void> switchWhenIdle(Directory root, Future<void> Function() swap) async {
+  final path = p.normalize(root.absolute.path);
+  final dir = Platform.isWindows ? path.toLowerCase() : path;
+  if (_switching != null || _pending.keys.any((key) => p.isWithin(dir, key))) {
+    throw StateError('有文件正在使用，请重试');
+  }
+  _switching = dir;
+  try {
+    await swap();
+  } finally {
+    _switching = null;
+  }
+}
+
 Future<T> inFileOrder<T>(File file, Future<T> Function() action) async {
   final path = p.normalize(file.absolute.path);
   final key = Platform.isWindows ? path.toLowerCase() : path;
+  if (_switching != null && p.isWithin(_switching!, key)) {
+    throw StateError('正在切换数据，请稍后重试');
+  }
   final previous = _pending[key];
   final done = Completer<void>();
   _pending[key] = done.future;

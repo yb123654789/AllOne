@@ -151,6 +151,7 @@ class SyncService {
     final incoming = await remote._read();
     final local = await _scan();
     if (incoming.id == local.id) throw const FormatException('请选择另一台设备的同步包');
+    final original = Map<String, Revision>.of(local.entries);
     final changes = <String, Revision>{};
     final names = {for (final n in local.entries.keys) n.toLowerCase(): n};
     for (final item in incoming.entries.entries) {
@@ -178,6 +179,48 @@ class SyncService {
         final hash = use ? next.hash : old.hash;
         local.entries[name] = old.merge(next, hash).change(local.id, hash);
         if (use) changes[name] = next;
+      }
+    }
+    // 一端删除整篇、另一端继续编辑时，保留所选正文仍然引用的内嵌附件。
+    final references = <String, Set<String>>{};
+    for (final name in local.entries.keys.toList()) {
+      final cut = name.lastIndexOf('/media/');
+      if (cut < 0 || local.entries[name]!.hash != null) continue;
+      final owner = '${name.substring(0, cut)}.json';
+      if (local.entries[owner]?.hash == null) continue;
+      if (!references.containsKey(owner)) {
+        final side = changes.containsKey(owner) ? remote : this;
+        final input = File(p.join(side.root.path, owner));
+        final json = jsonDecode(
+          await side.vault.open(input, owner).transform(utf8.decoder).join(),
+        );
+        final files = <String>{};
+        void collect(Object? value) {
+          if (value is Map) {
+            if (value['file'] is String) files.add(value['file'] as String);
+            for (final child in value.values) {
+              collect(child);
+            }
+          } else if (value is List) {
+            for (final child in value) {
+              collect(child);
+            }
+          }
+        }
+        collect(json);
+        references[owner] = files;
+      }
+      if (!references[owner]!.contains(p.posix.basename(name))) continue;
+      final revision = original[name]?.hash != null ? original[name] : incoming.entries[name];
+      if (revision == null || revision.hash == null) {
+        throw const FormatException('所选记录缺少附件，请先从备份中找回原件');
+      }
+      final keep = local.entries[name]!.merge(revision, revision.hash).change(local.id, revision.hash);
+      local.entries[name] = keep;
+      if (original[name]?.hash != null) {
+        changes.remove(name);
+      } else {
+        changes[name] = keep;
       }
     }
     void check() {

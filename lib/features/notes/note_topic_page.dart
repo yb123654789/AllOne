@@ -443,7 +443,7 @@ class _NoteTopicPageState extends ConsumerState<NoteTopicPage> {
       ),
     );
     if (ok == true) {
-      if (!context.mounted) return;
+      if (!mounted) return;
       if (!await tryDelete(context, () => ref.read(noteEntryListProvider(widget.topicId).notifier).delete(e.id))) return;
     }
   }

@@ -83,7 +83,9 @@ class TodoTrashPage extends ConsumerWidget {
     var removed = 0;
     if (!await tryDelete(context, () async {
       removed = await ref.read(todoListProvider.notifier).purgeTrash(before: before);
-    })) return;
+    })) {
+      return;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('已清理 $removed 条')));

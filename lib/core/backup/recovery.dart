@@ -55,7 +55,9 @@ class Recovery {
         if (entry is! File) continue;
         final name = Vault.relative(entry, point);
         if (name == Vault.marker || name == '.schema' || name.startsWith('.sync/') ||
-            BackupService.isBackupTempArtifact(name)) continue;
+            BackupService.isBackupTempArtifact(name)) {
+          continue;
+        }
         await BackupService.transfer(entry, File(p.join(stage.path, name)), name, source, target);
         count++;
       }

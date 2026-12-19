@@ -23,6 +23,24 @@ jobs:
           flutter-version: '3.47.1'
           cache: true
       - run: flutter pub get
+      - name: 用一次性凭据验证更新签名与损坏包拦截
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          dart run tool/sign_update.dart generate "$work/key" > "$work/public"
+          export UPDATE_PUBLIC_KEY=$(sed -n 's/^UPDATE_PUBLIC_KEY=//p' "$work/public")
+          export UPDATE_PRIVATE_SEED=$(cat "$work/key")
+          echo 'sample' > "$work/demo.apk"
+          dart run tool/sign_update.dart "$work/demo.apk"
+          unset UPDATE_PRIVATE_SEED
+          dart run tool/sign_update.dart verify "$work/demo.apk"
+          echo 'changed' >> "$work/demo.apk"
+          if dart run tool/sign_update.dart verify "$work/demo.apk" 2>/dev/null; then
+            echo '损坏包未被拦截'
+            exit 1
+          fi
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test --reporter expanded
         if: success() || failure()

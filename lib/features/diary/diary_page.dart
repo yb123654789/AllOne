@@ -58,7 +58,7 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
       ),
     );
     if (ok == true) {
-      if (!context.mounted) return;
+      if (!mounted) return;
       if (!await tryDelete(context, () => ref.read(diaryListProvider.notifier).deleteEntry(e.id))) return;
     }
   }

@@ -24,6 +24,23 @@ Future<void> main(List<String> args) async {
     );
     return;
   }
+  if (args.isEmpty) throw ArgumentError('请提供需要签名的文件');
+  if (args.first == 'verify') {
+    if (args.length == 1) throw ArgumentError('缺少待验证的文件');
+    for (final path in args.skip(1)) {
+      final file = File(path);
+      final digest = (await hash.sha256.bind(file.openRead()).first).toString();
+      final ok = await verifyPackage(
+        p.basename(path),
+        await file.length(),
+        digest,
+        await File('$path.sig').readAsString(),
+        env['UPDATE_PUBLIC_KEY']!,
+      );
+      if (!ok) throw StateError('更新签名验证失败');
+    }
+    return;
+  }
   final pair = await Ed25519().newKeyPairFromSeed(
     base64Decode(env['UPDATE_PRIVATE_SEED']!),
   );

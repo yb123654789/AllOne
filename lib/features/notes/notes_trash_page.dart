@@ -74,7 +74,9 @@ class NotesTrashPage extends ConsumerWidget {
     var n = 0;
     if (!await tryDelete(context, () async {
       n = await ref.read(noteTopicListProvider.notifier).purgeTrash();
-    })) return;
+    })) {
+      return;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('已彻底删除 $n 个主题')));

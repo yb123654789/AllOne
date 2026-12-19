@@ -54,6 +54,10 @@ void main() {
         }
       });
       await opened.future;
+      await expectLater(
+        switchWhenIdle(root, () async => fail('不应覆盖正在读取的目录')),
+        throwsStateError,
+      );
       final deletion = store.delete('a.json');
       await store.write('b.json', {'n': 2});
       expect(await file.exists(), isTrue);

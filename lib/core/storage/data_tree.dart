@@ -89,13 +89,15 @@ class DataTree {
       }
       await apply(stage);
       if (start != revision) throw StateError('数据正在变化，请重试');
-      await root.rename(previous.path);
-      try {
-        await stage.rename(root.path);
-      } catch (_) {
-        await previous.rename(root.path);
-        rethrow;
-      }
+      await switchWhenIdle(root, () async {
+        await root.rename(previous.path);
+        try {
+          await stage.rename(root.path);
+        } catch (_) {
+          await previous.rename(root.path);
+          rethrow;
+        }
+      });
       revision++;
       try {
         await previous.delete(recursive: true);
