@@ -20,6 +20,7 @@ import 'quest_models.dart';
 /// 所以这类操作统一走 [_restructure]。
 class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   static const _dir = 'quest/quests';
+  static final _edits = EditQueue();
 
   @override
   Future<List<Quest>> build() async {
@@ -37,7 +38,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
 
   Future<Quest?> _fromDisk(String id) async {
     final store = await ref.read(jsonStoreProvider.future);
-    final json = await store.read('$_dir/$id.json');
+    final json = await store.readForEdit('$_dir/$id.json');
     return json == null ? null : Quest.fromJson(json);
   }
 
@@ -62,7 +63,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   /// 结构调整的统一入口：读全表 → 变换 → 只写变化的文件
   Future<String?> _restructure(
     String? Function(List<Quest> all) transform,
-  ) async {
+  ) => _edits.run(() async {
     final before = await _allFromDisk();
     final all = [...before];
     final err = transform(all);
@@ -80,7 +81,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     }
     ref.invalidateSelf();
     return null;
-  }
+  });
 
   /// 把某个父任务下的兄弟重新编号为 0..n-1（顺序按当前 order / 更新时间）
   void _reorder(List<Quest> all, String parentId) {
@@ -95,7 +96,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
 
   /// 新建或整体保存（编辑页用）。新建的任务排在**同级**末尾
   /// （顶层任务 = 顶层列表末尾，子项目 = 该父任务下的末尾）。
-  Future<void> save(Quest q) async {
+  Future<void> save(Quest q) => _edits.run(() async {
     var toWrite = q;
     final all = await _allFromDisk();
     final siblings = QuestLogic.childrenOf(all, q.parentId);
@@ -103,25 +104,31 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
       toWrite = q.copyWith(order: siblings.length);
     }
     await _write(toWrite.copyWith(updatedAt: DateTime.now()));
-  }
+  });
 
   /// 局部修改：读磁盘 → 变换 → 写回（并自动刷新 updatedAt）
-  Future<void> mutate(String id, Quest Function(Quest) f) async {
+  Future<void> mutate(String id, Quest Function(Quest) f) =>
+      _edits.run(() => _mutate(id, f));
+
+  Future<void> _mutate(String id, Quest Function(Quest) f) async {
     final q = await _fromDisk(id);
     if (q == null) return;
     await _write(f(q).copyWith(updatedAt: DateTime.now()));
   }
 
   /// 新建一个子项目（挂在 [parentId] 下，分类默认继承父任务）
-  Future<Quest> createChild(String parentId, {required String title}) async {
+  Future<Quest> createChild(String parentId, {required String title}) => _edits.run(() async {
     final all = await _allFromDisk();
     final parent = _find(all, parentId);
+    if (parent == null || parent.archived || title.trim().isEmpty) {
+      throw StateError('请检查父任务和子项目名称');
+    }
     final siblings = QuestLogic.childrenOf(all, parentId);
     final now = DateTime.now();
     final child = Quest(
       id: AppPaths.newId(),
       title: title,
-      category: parent?.category ?? '未分类',
+      category: parent.category,
       parentId: parentId,
       order: siblings.length,
       startDate: AppTime.dateOnly(now),
@@ -130,7 +137,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     );
     await _write(child);
     return child;
-  }
+  });
 
   // ── 层级调整 ────────────────────────────────────────────────────────────
 
@@ -214,6 +221,11 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     if (!QuestLogic.canMoveTo(all, id, newParentId)) {
       return '不能移到它自己或它自己的子项目下面';
     }
+    if (self.parentId == newParentId) return null;
+    if (newParentId.isNotEmpty &&
+        !all.any((q) => q.id == newParentId && !q.archived)) {
+      return '目标任务已不存在';
+    }
     final siblings = QuestLogic.childrenOf(all, newParentId);
     final oldParent = self.parentId;
     _update(
@@ -237,7 +249,10 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   /// **完成约束**：子项目必须**全部已了结**（已完成或已放弃）才允许把父任务
   /// 设为已完成 —— 否则父任务会在子项目还没做完时「假装完成」。
   /// 已放弃的子项目算了结，不然放弃过的子项目会让父任务永远完不成。
-  Future<String?> setStatus(String id, QuestStatus status) async {
+  Future<String?> setStatus(String id, QuestStatus status, {QuestStatus? expected}) => _edits.run(() async {
+    final current = await _fromDisk(id);
+    if (current == null || current.archived) return '任务已移入回收站或不存在';
+    if (expected != null && current.status != expected) return '状态已发生变化';
     if (status == QuestStatus.done) {
       final all = await _allFromDisk();
       final blockers = QuestLogic.blockersForDone(all, id);
@@ -250,19 +265,19 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
             '${blockers.length > 3 ? ' 等' : ''}），要先把它们设为已完成或已放弃';
       }
     }
-    await mutate(id, (q) => q.copyWith(status: status));
+    await _write(current.copyWith(status: status, updatedAt: DateTime.now()));
     return null;
-  }
+  });
 
   /// 钉住 / 取消钉住（钉住 = 当前重心，排在总览最前）
-  Future<void> togglePin(String id) async {
+  Future<void> togglePin(String id) => _edits.run(() async {
     final q = await _fromDisk(id);
     if (q == null) return;
     final next = q.pinned
         ? q.copyWith(pinned: false, clearPinnedAt: true)
         : q.copyWith(pinned: true, pinnedAt: DateTime.now().toIso8601String());
     await _write(next.copyWith(updatedAt: DateTime.now()));
-  }
+  });
 
   Future<void> setManualProgress(String id, int value) =>
       mutate(id, (q) => q.copyWith(manualProgress: value.clamp(0, 100)));
@@ -378,13 +393,13 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   ///
   /// **有子项目时禁止归档**：否则子项目会连同父任务一起从界面上消失，
   /// 而它们其实还没做完（用户明确要求「先处理子项目」）。
-  Future<String?> archive(String id) async {
+  Future<String?> archive(String id) => _edits.run(() async {
     final all = await _allFromDisk();
     final kids = QuestLogic.childrenOf(all, id);
     if (kids.isNotEmpty) {
       return '它还有 ${kids.length} 个子项目，请先把子项目移出（「移动到…」→ 顶层）或删除';
     }
-    await mutate(
+    await _mutate(
       id,
       (q) => q.copyWith(
         archived: true,
@@ -394,7 +409,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
       ),
     );
     return null;
-  }
+  });
 
   Future<void> restore(String id) =>
       mutate(id, (q) => q.copyWith(archived: false, clearArchivedAt: true));
@@ -402,7 +417,7 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
   /// 彻底删除（含投入记录与附件目录）。返回 null 表示成功，否则是拒绝原因。
   ///
   /// 同样**有子项目时禁止**，避免「一条删除把整棵没做完的子树悄悄带走」。
-  Future<String?> delete(String id) async {
+  Future<String?> delete(String id) => _edits.run(() async {
     final all = await _allFromDisk();
     final kids = QuestLogic.childrenOf(all, id);
     if (kids.isNotEmpty) {
@@ -414,7 +429,9 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
     await store.deleteDirectory(questMediaDir(id));
     ref.invalidateSelf();
     return null;
-  }
+  });
+
+
 }
 
 /// 投入记录 Notifier：一个任务一个文件，存数组，只追加（可删除单条）

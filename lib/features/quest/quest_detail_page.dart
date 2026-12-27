@@ -6,8 +6,10 @@ import '../../core/models/common.dart';
 import '../../core/storage/storage_providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/attachment_view.dart';
-import '../todo/todo_models.dart';
-import '../todo/todo_repository.dart';
+import '../../core/todo/todo_models.dart';
+import '../../core/todo/todo_repository.dart';
+import 'quest_actions.dart';
+import 'quest_plan.dart';
 import 'quest_edit_page.dart';
 import 'quest_models.dart';
 import 'quest_repository.dart';
@@ -58,13 +60,16 @@ class QuestDetailPage extends ConsumerWidget {
     final q = found;
     final logs = logsMap[q.id] ?? const <InvestLog>[];
     final today = AppTime.dateOnly(DateTime.now());
-    final stalled = QuestLogic.isStalled(q, logs, today: today);
-    final stalledDays = QuestLogic.stalledDays(q, logs, today: today);
+    final plan = ref.watch(questPlanProvider);
+    final recent = q.copyWith(updatedAt: plan.last[q.id] ?? q.updatedAt);
+    final stalled = QuestLogic.isStalled(recent, logs, today: today);
+    final stalledDays = QuestLogic.stalledDays(recent, logs, today: today);
     // 进度按「子项目加权」递归计算（没有子项目时回退到里程碑 / 手动百分比）
-    final weights = ref.watch(questWeightsProvider);
-    final progress = QuestLogic.progressMap(quests, logsMap, weights)[q.id] ?? 0;
+    final progress = plan.progress[q.id] ?? 0;
     final kids = QuestLogic.childrenOf(quests, q.id);
-    final progressNote = kids.isEmpty
+    final progressNote = q.status == QuestStatus.done
+        ? '任务已完成'
+        : kids.isEmpty
         ? q.progressLabel
         : '子项目 ${kids.length} 个 · 进度按子项目加权';
 
@@ -151,11 +156,11 @@ class QuestDetailPage extends ConsumerWidget {
                 ],
               ),
             ),
-          _headCard(q, today, logs, progress, progressNote),
+          _headCard(context, ref, q, today, logs, progress, progressNote),
           const SizedBox(height: 14),
           QuestSubtree(parentId: q.id),
           const SizedBox(height: 14),
-          _milestones(context, ref, q),
+          _milestones(context, ref, q, kids.isNotEmpty),
           if (q.media.isNotEmpty) ...[
             const SizedBox(height: 14),
             _attachments(context, ref, q),
@@ -216,6 +221,8 @@ class QuestDetailPage extends ConsumerWidget {
   // ── 头部：状态 / 进度 / 目标 ────────────────────────────────────────────
 
   Widget _headCard(
+    BuildContext context,
+    WidgetRef ref,
     Quest q,
     String today,
     List<InvestLog> logs,
@@ -231,19 +238,20 @@ class QuestDetailPage extends ConsumerWidget {
           children: [
             Row(
               children: [
+                IconButton(
+                  tooltip: q.isLive ? '完成当前任务' : '重新打开任务',
+                  icon: Icon(q.status == QuestStatus.done ? Icons.check_circle :
+                      q.status == QuestStatus.dropped ? Icons.cancel_outlined : Icons.radio_button_unchecked),
+                  onPressed: () => changeQuestStatus(context, ref, q,
+                      q.isLive ? QuestStatus.done : QuestStatus.active),
+                ),
                 Text(
                   q.statusLabel,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  q.category,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                const Spacer(),
+                Expanded(child: Text(q.category, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
                 Text(
                   '${(progress * 100).round()}%',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
@@ -303,7 +311,7 @@ class QuestDetailPage extends ConsumerWidget {
 
   // ── 里程碑 ──────────────────────────────────────────────────────────────
 
-  Widget _milestones(BuildContext context, WidgetRef ref, Quest q) {
+  Widget _milestones(BuildContext context, WidgetRef ref, Quest q, bool hasKids) {
     final n = ref.read(questListProvider.notifier);
     return Card(
       child: Padding(
@@ -318,16 +326,11 @@ class QuestDetailPage extends ConsumerWidget {
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  q.usesMilestones
-                      ? '${q.milestoneDone}/${q.milestoneTotal} · 进度由它计算'
-                      : '还没有里程碑（进度用手动百分比）',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                const Spacer(),
+                Expanded(child: Text(
+                  hasKids ? '记录阶段成果，进度按子项目计算' :
+                  q.usesMilestones ? '${q.milestoneDone}/${q.milestoneTotal} · 自动计算进度' : '勾选阶段成果可推进进度',
+                  style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                )),
                 IconButton(
                   tooltip: '添加里程碑',
                   icon: const Icon(Icons.add, size: 20),
@@ -339,7 +342,7 @@ class QuestDetailPage extends ConsumerWidget {
               const Padding(
                 padding: EdgeInsets.fromLTRB(0, 4, 8, 4),
                 child: Text(
-                  '把长期任务切成几段，每段一个里程碑（如「第一版写完」）。',
+                  '里程碑是可验收的成果，例如「初稿完成」。',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
               )
@@ -471,18 +474,15 @@ class QuestDetailPage extends ConsumerWidget {
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    '下一步要做的事，仍然在「待办」里管理',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
+                const Spacer(),
+                IconButton(
+                  tooltip: '新建并关联待办',
+                  icon: const Icon(Icons.add_task, size: 20),
+                  onPressed: () => addQuestSteps(context, ref, q),
                 ),
                 IconButton(
                   tooltip: '关联待办',
-                  icon: const Icon(Icons.add, size: 20),
+                  icon: const Icon(Icons.link, size: 20),
                   onPressed: () => _pickTodo(context, ref, q, todos),
                 ),
               ],
@@ -491,8 +491,7 @@ class QuestDetailPage extends ConsumerWidget {
               const Padding(
                 padding: EdgeInsets.fromLTRB(0, 4, 8, 4),
                 child: Text(
-                  '还没有行动项。长期任务要靠一件件待办推进，'
-                  '把「下一步」挂上来。',
+                  '待办是可以马上动手的一步。在这里勾选，待办页也会同步更新。',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
               )
@@ -501,19 +500,14 @@ class QuestDetailPage extends ConsumerWidget {
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    byId[id] == null
-                        ? Icons.link_off
-                        : (byId[id]!.status == TodoStatus.done
-                              ? Icons.check_circle
-                              : Icons.radio_button_unchecked),
-                    size: 18,
-                    color: byId[id] == null
-                        ? AppTheme.textSecondary
-                        : (byId[id]!.status == TodoStatus.done
-                              ? const Color(0xFF30A46C)
-                              : AppTheme.primary),
-                  ),
+                  leading: byId[id] == null || byId[id]!.status == TodoStatus.archived
+                      ? const Icon(Icons.link_off, size: 18)
+                      : IconButton(
+                          tooltip: byId[id]!.status == TodoStatus.done ? '恢复关联待办' : '完成关联待办',
+                          icon: Icon(byId[id]!.status == TodoStatus.done
+                              ? Icons.check_circle : Icons.radio_button_unchecked),
+                          onPressed: () => toggleAction(context, ref, byId[id]!),
+                        ),
                   title: Text(
                     byId[id]?.title.isNotEmpty == true
                         ? byId[id]!.title
@@ -531,7 +525,7 @@ class QuestDetailPage extends ConsumerWidget {
                           '该待办已被删除（可解除关联）',
                           style: TextStyle(fontSize: 11, color: AppTheme.danger),
                         )
-                      : (byId[id]!.deadline.date.isEmpty
+                      : byId[id]!.status == TodoStatus.archived ? const Text('待办已归档') : (byId[id]!.deadline.date.isEmpty
                             ? null
                             : Text(
                                 '截止 ${byId[id]!.deadline.date}'
@@ -557,12 +551,12 @@ class QuestDetailPage extends ConsumerWidget {
     List<TodoItem> todos,
   ) async {
     final candidates = todos
-        .where((t) => !q.todoIds.contains(t.id))
+        .where((t) => t.status != TodoStatus.archived && !q.todoIds.contains(t.id))
         .toList();
     if (candidates.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('没有可关联的待办了 —— 先去「待办」页新建一个'),
+          content: Text('没有可关联的待办了，可以直接在这里新建。'),
         ),
       );
       return;

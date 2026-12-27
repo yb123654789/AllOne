@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/common.dart';
 import '../../core/theme.dart';
+import 'quest_actions.dart';
+import 'quest_plan.dart';
 import 'quest_detail_page.dart';
 import 'quest_edit_page.dart';
 import 'quest_models.dart';
@@ -45,12 +47,23 @@ class QuestPage extends ConsumerStatefulWidget {
 
 class _QuestPageState extends ConsumerState<QuestPage> {
   QuestFilter _filter = QuestFilter.all;
+  final _expanded = <String>{};
+
+  void _open(Quest q) => Navigator.push(
+    context, MaterialPageRoute(builder: (_) => QuestDetailPage(questId: q.id)),
+  );
+
+  Future<void> _create() async {
+    final result = await Navigator.push<String>(context,
+        MaterialPageRoute(builder: (_) => const QuestEditPage()));
+    if (result != null && mounted) setState(() => _filter = QuestFilter.all);
+  }
 
   @override
   Widget build(BuildContext context) {
     final questsAsync = ref.watch(questListProvider);
     final logsAsync = ref.watch(questLogProvider);
-    final weights = ref.watch(questWeightsProvider);
+    final plan = ref.watch(questPlanProvider);
     final today = AppTime.dateOnly(DateTime.now());
 
     return Scaffold(
@@ -97,14 +110,11 @@ class _QuestPageState extends ConsumerState<QuestPage> {
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.add),
         label: const Text('新任务'),
-        onPressed: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const QuestEditPage()),
-        ),
+        onPressed: _create,
       ),
       body: questsAsync.when(
         data: (quests) => logsAsync.when(
-          data: (logs) => _body(quests, logs, today, weights),
+          data: (logs) => _body(quests, logs, today, plan),
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('加载失败：$e')),
         ),
@@ -118,12 +128,12 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     List<Quest> all,
     Map<String, List<InvestLog>> logs,
     String today,
-    QuestWeights weights,
+    QuestPlan plan,
   ) {
     // 只列顶层任务：子项目在详情页里看（避免总览被层级淹掉）
     final live = QuestLogic.roots(all);
     if (live.isEmpty) return _empty();
-    final progress = QuestLogic.progressMap(all, logs, weights);
+    final progress = plan.progress;
 
     // 先按筛选器过滤
     final filtered = live.where((q) {
@@ -138,7 +148,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
         case QuestFilter.closed:
           return q.status == QuestStatus.done || q.status == QuestStatus.dropped;
         case QuestFilter.stalled:
-          return QuestLogic.isStalled(q, l, today: today);
+          return QuestLogic.isStalled(q.copyWith(updatedAt: plan.last[q.id]), l, today: today);
       }
     }).toList();
 
@@ -152,9 +162,9 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     }
 
     final pinned = QuestLogic.sorted(
-      filtered.where((q) => q.pinned).toList(),
+      filtered.where((q) => q.pinned && q.isLive).toList(),
     );
-    final others = filtered.where((q) => !q.pinned).toList();
+    final others = filtered.where((q) => !q.pinned || !q.isLive).toList();
     final active = QuestLogic.sorted(
       others.where((q) => q.status == QuestStatus.active).toList(),
     );
@@ -176,7 +186,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
       logs[q.id] ?? const <InvestLog>[],
       today,
       progress[q.id] ?? 0,
-      all,
+      plan,
     );
 
     return ListView(
@@ -227,22 +237,23 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     List<InvestLog> logs,
     String today,
     double progress,
-    List<Quest> all,
+    QuestPlan plan,
   ) {
-    final stalled = QuestLogic.isStalled(q, logs, today: today);
-    final stalledDays = QuestLogic.stalledDays(q, logs, today: today);
+    final recent = q.copyWith(updatedAt: plan.last[q.id]);
+    final stalled = QuestLogic.isStalled(recent, logs, today: today);
+    final stalledDays = QuestLogic.stalledDays(recent, logs, today: today);
     final overdue = QuestLogic.isOverdue(q, today);
     final minutes = QuestLogic.totalMinutes(logs);
     final statusColor = _statusColor(q.status);
-    final kids = QuestLogic.childrenOf(all, q.id);
+    final kids = plan.children[q.id] ?? const <Quest>[];
+    final expanded = _expanded.contains(q.id);
+    final step = plan.next[q.id];
 
     return Card(
+      key: ValueKey(q.id),
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: InkWell(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => QuestDetailPage(questId: q.id)),
-        ),
+        onTap: () => _open(q),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -250,7 +261,19 @@ class _QuestPageState extends ConsumerState<QuestPage> {
             children: [
               Row(
                 children: [
-                  if (q.pinned) ...[
+                  IconButton(
+                    key: ValueKey('finish-${q.id}'),
+                    tooltip: q.isLive ? '完成任务' : '重新打开任务',
+                    icon: Icon(q.status == QuestStatus.done ? Icons.check_circle :
+                        q.status == QuestStatus.dropped ? Icons.cancel_outlined : Icons.radio_button_unchecked,
+                        color: statusColor),
+                    onPressed: () => changeQuestStatus(context, ref, q,
+                        q.isLive ? QuestStatus.done : QuestStatus.active,
+                        onBlocked: () {
+                          if (mounted && kids.isNotEmpty) setState(() => _expanded.add(q.id));
+                        }),
+                  ),
+                  if (q.pinned && q.isLive) ...[
                     const Icon(
                       Icons.push_pin,
                       size: 14,
@@ -368,7 +391,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  _chip(q.category, AppTheme.primary),
+                  Flexible(child: _chip(q.category, AppTheme.primary)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -420,18 +443,108 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                     ),
                   ),
                   const Spacer(),
-                  Text(
-                    _meta(q, minutes),
+                  Flexible(flex: 3, child: Text(
+                    _meta(q, minutes), maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppTheme.textSecondary,
                     ),
-                  ),
+                  )),
                 ],
               ),
+              if (step != null) ...[
+                const SizedBox(height: 8),
+                _nextStep(q, step, plan),
+              ],
+              if (q.isLive || kids.isNotEmpty)
+                Wrap(spacing: 6, children: [
+                  if (kids.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        if (expanded) { _expanded.remove(q.id); } else { _expanded.add(q.id); }
+                      }),
+                      icon: Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18),
+                      label: Text(expanded ? '收起' : '展开子项目'),
+                    ),
+                  if (q.isLive)
+                    TextButton.icon(
+                      onPressed: () async {
+                        await addQuestSteps(context, ref, q, children: true);
+                        if (mounted) setState(() => _expanded.add(q.id));
+                      },
+                      icon: const Icon(Icons.account_tree_outlined, size: 16),
+                      label: const Text('拆分'),
+                    ),
+                  if (q.isLive && step?.kind != StepKind.plan)
+                    TextButton.icon(
+                      onPressed: () => addQuestSteps(context, ref, q),
+                      icon: const Icon(Icons.add_task, size: 16),
+                      label: const Text('加待办'),
+                    ),
+                ]),
+              if (expanded && kids.isNotEmpty)
+                QuestSubtree(parentId: q.id, embedded: true),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _nextStep(Quest root, QuestStep step, QuestPlan plan) {
+    final owner = step.owner;
+    final prefix = owner.id == root.id ? '' : '${owner.title} · ';
+    final (icon, label) = switch (step.kind) {
+      StepKind.todo => (Icons.radio_button_unchecked, '待办 · $prefix${step.label}'),
+      StepKind.milestone => (Icons.outlined_flag, '里程碑 · $prefix${step.label}'),
+      StepKind.child => (Icons.subdirectory_arrow_right, '继续 · ${step.label}'),
+      StepKind.resume => (Icons.play_arrow, '继续推进 · ${step.label}'),
+      StepKind.finish => (Icons.check_circle_outline, '完成${owner.id == root.id ? '此任务' : '「${step.label}」'}'),
+      StepKind.plan => (Icons.add_task, '添加下一步到待办'),
+    };
+    Future<void> run() async {
+      switch (step.kind) {
+        case StepKind.todo:
+          await toggleAction(context, ref, plan.todos[step.id]!);
+        case StepKind.milestone:
+          try {
+            await ref.read(questListProvider.notifier).toggleMilestone(owner.id, step.id);
+          } catch (_) {
+            _snack('未能保存里程碑');
+          }
+        case StepKind.child:
+          _open(owner);
+        case StepKind.resume:
+          await changeQuestStatus(context, ref, owner, QuestStatus.active);
+        case StepKind.finish:
+          await changeQuestStatus(context, ref, owner, QuestStatus.done);
+        case StepKind.plan:
+          await addQuestSteps(context, ref, root);
+      }
+    }
+    final checkable = step.kind == StepKind.todo || step.kind == StepKind.milestone;
+    return Material(
+      color: AppTheme.primary.withValues(alpha: 0.07),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: checkable ? () => _open(owner) : run,
+        child: Row(children: [
+          IconButton(
+            key: ValueKey('step-${root.id}'),
+            tooltip: checkable ? '勾选下一步' : label,
+            icon: Icon(icon, color: AppTheme.primary, size: 21),
+            onPressed: run,
+          ),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (checkable || step.kind == StepKind.child)
+              const Text('下一步', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+            Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ])),
+          const Icon(Icons.chevron_right, size: 18, color: AppTheme.textSecondary),
+          const SizedBox(width: 8),
+        ]),
       ),
     );
   }
@@ -450,7 +563,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
       if (q.todoIds.isNotEmpty) '行动项 ${q.todoIds.length}',
       if (minutes > 0) '已投入 ${QuestLogic.minutesLabel(minutes)}',
     ];
-    return parts.isEmpty ? '还没有行动项与投入' : parts.join(' · ');
+    return parts.join(' · ');
   }
 
   Color _statusColor(QuestStatus s) {
@@ -472,7 +585,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
       color: color.withValues(alpha: 0.1),
       borderRadius: BorderRadius.circular(8),
     ),
-    child: Text(text, style: TextStyle(fontSize: 11, color: color)),
+    child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: color)),
   );
 
   void _snack(String msg) {
@@ -520,9 +633,8 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     child: Padding(
       padding: EdgeInsets.all(32),
       child: Text(
-        '还没有任务。\n\n「任务」用来放那些需要经年累月做的事（长期项目、想学的东西、'
-        '要养的长期习惯之外的大事）。\n'
-        '点右下角新建，写下目标，再拆几个子项目或里程碑就能开始推进了。',
+        '还没有任务。\n\n写下一个需要分几步完成的目标，例如「通过期末考试」。\n'
+        '把它拆成子项目，再选一件今天能做的事加入待办。',
         textAlign: TextAlign.center,
         style: TextStyle(
           fontSize: 13,

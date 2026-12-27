@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/ui_prefs.dart';
 import '../../core/storage/ui_prefs_providers.dart';
 import '../../core/theme.dart';
+import 'quest_actions.dart';
+import 'quest_plan.dart';
 import 'quest_detail_page.dart';
 import 'quest_edit_page.dart';
 import 'quest_models.dart';
@@ -24,24 +26,23 @@ class QuestSubtree extends ConsumerWidget {
   /// 列出这个任务的子项目
   final String parentId;
 
-  const QuestSubtree({super.key, required this.parentId});
+  final bool embedded;
+  const QuestSubtree({super.key, required this.parentId, this.embedded = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(questListProvider).valueOrNull ?? const <Quest>[];
-    final logs = ref.watch(questLogProvider).valueOrNull ?? const {};
-    final weights = ref.watch(questWeightsProvider);
+    final plan = ref.watch(questPlanProvider);
     final hideResolved = ref.watch(hideResolvedSubtasksProvider);
-    final progress = QuestLogic.progressMap(all, logs, weights);
-
-    final kids = QuestLogic.childrenOf(all, parentId);
+    final progress = plan.progress;
+    final kids = plan.children[parentId] ?? const <Quest>[];
+    final parent = all.where((q) => q.id == parentId).firstOrNull;
     final visible = hideResolved
         ? kids.where((c) => !QuestLogic.isResolved(c)).toList()
         : kids;
     final resolvedCount = kids.where(QuestLogic.isResolved).length;
 
-    return Card(
-      child: Padding(
+    final content = Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -56,7 +57,7 @@ class QuestSubtree extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     kids.isEmpty
-                        ? '还没有子项目'
+                        ? ''
                         : '${kids.length} 个 · 已了结 $resolvedCount',
                     style: const TextStyle(
                       fontSize: 11,
@@ -64,6 +65,11 @@ class QuestSubtree extends ConsumerWidget {
                     ),
                   ),
                 ),
+                if (parent != null && parent.isLive)
+                  TextButton(
+                    onPressed: () => addQuestSteps(context, ref, parent, children: true),
+                    child: const Text('批量添加'),
+                  ),
                 IconButton(
                   tooltip: '添加子项目',
                   icon: const Icon(Icons.add, size: 20),
@@ -95,7 +101,7 @@ class QuestSubtree extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
                 child: Text(
                   kids.isEmpty
-                      ? '把大任务拆成几个子项目，父任务的进度会按子项目加权算出来。'
+                      ? '子项目可以单独设期限、记投入，完成后会推进总进度。'
                       : '子项目都已了结（点「显示已了结」可以再看）。',
                   style: const TextStyle(
                     fontSize: 12,
@@ -106,6 +112,7 @@ class QuestSubtree extends ConsumerWidget {
             else
               for (final c in visible)
                 _SubQuestRow(
+                  key: ValueKey(c.id),
                   quest: c,
                   all: all,
                   progress: progress,
@@ -123,8 +130,8 @@ class QuestSubtree extends ConsumerWidget {
               ),
           ],
         ),
-      ),
     );
+    return embedded ? content : Card(child: content);
   }
 }
 
@@ -137,6 +144,7 @@ class _SubQuestRow extends ConsumerStatefulWidget {
   final bool hideResolved;
 
   const _SubQuestRow({
+    super.key,
     required this.quest,
     required this.all,
     required this.progress,
@@ -156,7 +164,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
     final q = widget.quest;
     final pct = ((widget.progress[q.id] ?? 0) * 100).round();
 
-    final kids = QuestLogic.childrenOf(widget.all, q.id);
+    final kids = ref.watch(questPlanProvider).children[q.id] ?? const <Quest>[];
     final visibleKids = widget.hideResolved
         ? kids.where((c) => !QuestLogic.isResolved(c)).toList()
         : kids;
@@ -178,7 +186,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
             MaterialPageRoute(builder: (_) => QuestDetailPage(questId: q.id)),
           ),
           child: Padding(
-            padding: EdgeInsets.only(left: (widget.depth - 1) * 16.0),
+            padding: EdgeInsets.only(left: (widget.depth - 1).clamp(0, 3) * 10.0),
             child: Row(
               children: [
                 // 归属指引线：层级一深，光靠缩进容易看错归属
@@ -227,7 +235,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
                     ),
                   ),
                 ),
-                if (kids.isNotEmpty)
+                if (kids.isNotEmpty && MediaQuery.sizeOf(context).width >= 410)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: Text(
@@ -254,12 +262,12 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   tooltip: resolved ? '恢复为进行中' : '标记完成',
                   icon: Icon(
-                    resolved
+                    q.status == QuestStatus.dropped ? Icons.cancel_outlined : resolved
                         ? Icons.check_circle
                         : Icons.check_circle_outline,
                     size: 20,
                     color: resolved
-                        ? const Color(0xFF30A46C)
+                        ? color
                         : AppTheme.textSecondary,
                   ),
                   onPressed: () => _toggleResolved(context, ref, q),
@@ -272,6 +280,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
         if (_expanded)
           for (final k in visibleKids)
             _SubQuestRow(
+              key: ValueKey(k.id),
               quest: k,
               all: widget.all,
               progress: widget.progress,
@@ -291,19 +300,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
     final target = QuestLogic.isResolved(q)
         ? QuestStatus.active
         : QuestStatus.done;
-    final err = await ref.read(questListProvider.notifier).setStatus(q.id, target);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            err ??
-                (target == QuestStatus.done ? '已标记完成' : '已恢复为进行中'),
-          ),
-          duration: Duration(seconds: err == null ? 2 : 5),
-        ),
-      );
+    await changeQuestStatus(context, ref, q, target);
   }
 
   Widget _menu(BuildContext context, WidgetRef ref, Quest q) {
@@ -348,7 +345,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
               subtitle: Text('放弃也算了结，不再卡住父任务', style: TextStyle(fontSize: 11)),
             ),
           ),
-        if (QuestLogic.isResolved(q))
+        if (q.status != QuestStatus.active)
           const PopupMenuItem(
             value: 'active',
             child: ListTile(
@@ -409,7 +406,7 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
               size: 18,
               color: AppTheme.danger,
             ),
-            title: Text('删除'),
+            title: Text('移入回收站'),
           ),
         ),
       ],
@@ -455,31 +452,14 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
         if (target == null) return;
         err = await n.moveTo(q.id, target);
       case 'delete':
-        if (!context.mounted) return;
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('删除子项目'),
-            content: Text(
-              '将删除「${q.title.isEmpty ? '未命名' : q.title}」及其里程碑、'
-              '投入记录（关联的待办不会删）。\n\n'
-              '如果它还有子项目，需要先处理掉。',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
-        );
-        if (ok != true) return;
-        err = await n.delete(q.id);
+        final messenger = ScaffoldMessenger.of(context);
+        err = await n.archive(q.id);
+        if (err == null && messenger.mounted) {
+          messenger.showSnackBar(SnackBar(
+            content: const Text('子项目已移入回收站'),
+            action: SnackBarAction(label: '撤销', onPressed: () => n.restore(q.id)),
+          ));
+        }
     }
     if (err != null && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -536,6 +516,8 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  enabled: id != q.parentId,
+                  trailing: id == q.parentId ? const Text('当前') : null,
                   onTap: () => Navigator.pop(ctx, id),
                 ),
             ],

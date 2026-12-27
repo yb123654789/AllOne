@@ -46,6 +46,8 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
   late bool _pinned;
   final List<MediaAttachment> _media = [];
   bool _recording = false;
+  bool _saving = false;
+  bool _more = false;
 
   bool get _isNew => widget.quest == null;
 
@@ -57,7 +59,9 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
     _questId = q?.id ?? AppPaths.newId();
     _titleCtrl = TextEditingController(text: q?.title ?? '');
     _visionCtrl = TextEditingController(text: q?.vision ?? '');
-    _categoryCtrl = TextEditingController(text: q?.category ?? '未分类');
+    final parent = ref.read(questListProvider).valueOrNull
+        ?.where((item) => item.id == widget.parentId).firstOrNull;
+    _categoryCtrl = TextEditingController(text: q?.category ?? parent?.category ?? '未分类');
     _status = q?.status ?? QuestStatus.active;
     _startDate = q?.startDate ?? AppTime.dateOnly(DateTime.now());
     _targetDate = q?.targetDate ?? '';
@@ -77,13 +81,16 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
 
   @override
   Widget build(BuildContext context) {
+    final all = ref.watch(questListProvider).valueOrNull ?? const <Quest>[];
+    final hasKids = QuestLogic.hasChildren(all, _questId);
+    final simple = _isNew && widget.parentId == null;
     final hasMilestones = (widget.quest?.milestones.isNotEmpty) ?? false;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isNew ? '新建任务' : '编辑任务'),
+        title: Text(_isNew ? (simple ? '新建任务' : '新建子项目') : '编辑任务'),
         actions: [
           TextButton(
-            onPressed: _save,
+            onPressed: _saving || _recording ? null : _save,
             child: const Text('保存'),
           ),
         ],
@@ -94,12 +101,29 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
           TextField(
             controller: _titleCtrl,
             autofocus: _isNew,
+            textInputAction: simple && !_more ? TextInputAction.done : TextInputAction.next,
+            onSubmitted: simple && !_more ? (_) => _save() : null,
             decoration: const InputDecoration(
               labelText: '任务名称',
               hintText: '如：写完那本书 / 学会钢琴 / 把身体练回来',
               border: OutlineInputBorder(),
             ),
           ),
+          if (simple) ...[
+            const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune),
+              title: const Text('更多设置'),
+              subtitle: const Text('目标说明、附件、分类、期限和进度'),
+              trailing: Icon(_more ? Icons.expand_less : Icons.expand_more),
+              onTap: () => setState(() => _more = !_more),
+            ),
+            if (!_more)
+              const Text('保存后可以拆分子项目，或把下一步加入待办。',
+                  style: TextStyle(color: AppTheme.textSecondary)),
+          ],
+          if (!simple || _more) ...[
           const SizedBox(height: 14),
           TextField(
             controller: _visionCtrl,
@@ -234,7 +258,12 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
           const SizedBox(height: 10),
           _label('进度'),
           const SizedBox(height: 2),
-          if (hasMilestones)
+          if (hasKids || _status == QuestStatus.done)
+            Text(_status == QuestStatus.done
+                ? '已完成的任务显示 100%，重新打开后恢复原进度。'
+                : '进度由子项目加权计算，放弃的子项目不计入。',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))
+          else if (hasMilestones)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 6),
               child: Text(
@@ -271,6 +300,7 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
             ),
           ],
           const SizedBox(height: 10),
+          if ((widget.parentId ?? widget.quest?.parentId ?? '').isEmpty)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _pinned,
@@ -281,6 +311,7 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
             ),
           ),
+          ],
         ],
       ),
     );
@@ -497,6 +528,22 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
   }
 
   Future<void> _save() async {
+    if (_saving || _recording) return;
+    setState(() => _saving = true);
+    try {
+      await _persist();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('保存失败，输入内容已保留，请重试')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _persist() async {
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -580,6 +627,6 @@ class _QuestEditPageState extends ConsumerState<QuestEditPage> {
       );
     }
     if (!mounted) return;
-    Navigator.pop(context);
+    Navigator.pop(context, _isNew && widget.parentId == null ? _questId : null);
   }
 }

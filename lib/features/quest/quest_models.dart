@@ -200,6 +200,7 @@ class Quest {
 
   /// 进度 0.0~1.0
   double get progress {
+    if (status == QuestStatus.done) return 1;
     if (usesMilestones) {
       return milestoneDone / milestones.length;
     }
@@ -208,6 +209,7 @@ class Quest {
 
   /// 进度文案
   String get progressLabel {
+    if (status == QuestStatus.done) return '已完成 100%';
     if (usesMilestones) {
       return '里程碑 $milestoneDone/$milestoneTotal';
     }
@@ -564,10 +566,7 @@ class QuestLogic {
   // ── 加权进度 ────────────────────────────────────────────────────────────
 
   /// 任务**自身**的进度（不考虑子项目）：有里程碑按里程碑，否则手动百分比
-  static double baseProgress(Quest q) {
-    if (q.usesMilestones) return q.milestoneDone / q.milestoneTotal;
-    return q.manualProgress.clamp(0, 100) / 100;
-  }
+  static double baseProgress(Quest q) => q.progress;
 
   /// 工作量因子：子树最底层节点数（没有子项目 = 1）
   static int leafCount(List<Quest> all, String id) {
@@ -619,18 +618,27 @@ class QuestLogic {
     QuestWeights weights = QuestWeights.defaults,
   ]) {
     final pool = live(all);
+    final children = <String, List<Quest>>{};
+    for (final q in pool) {
+      if (q.status != QuestStatus.dropped) {
+        (children[q.parentId] ??= []).add(q);
+      }
+    }
     final out = <String, double>{};
+    final leaves = <String, int>{};
+    final minutes = <String, int>{};
+    final counts = <String, int>{};
+    final visiting = <String>{};
     final w = weights.normalized();
 
-    double calc(String id) {
-      final cached = out[id];
-      if (cached != null) return cached;
-      Quest? self;
-      for (final q in pool) {
-        if (q.id == id) self = q;
-      }
-      if (self == null) return 0;
-      final kids = childrenOf(pool, id);
+    // 每个节点只汇总一次。放弃的分支从分母移除，恢复时保留原有进度。
+    void calc(Quest self) {
+      final id = self.id;
+      if (out.containsKey(id) || !visiting.add(id)) return;
+      final kids = children[id] ?? const <Quest>[];
+      var leafTotal = kids.isEmpty ? 1 : 0;
+      var spent = totalMinutes(logs[id] ?? const []);
+      var milestones = self.milestones.length;
       double value;
       if (kids.isEmpty) {
         value = baseProgress(self);
@@ -639,9 +647,13 @@ class QuestLogic {
         final invest = <String, double>{};
         final ms = <String, double>{};
         for (final k in kids) {
-          work[k.id] = leafCount(pool, k.id).toDouble();
-          invest[k.id] = subtreeInvest(pool, logs, k.id).toDouble();
-          ms[k.id] = subtreeMilestones(pool, k.id).toDouble();
+          calc(k);
+          leafTotal += leaves[k.id] ?? 0;
+          spent += minutes[k.id] ?? 0;
+          milestones += counts[k.id] ?? 0;
+          work[k.id] = (leaves[k.id] ?? 0).toDouble();
+          invest[k.id] = (minutes[k.id] ?? 0).toDouble();
+          ms[k.id] = (counts[k.id] ?? 0).toDouble();
         }
         double maxOf(Map<String, double> m) =>
             m.values.fold(0.0, (a, b) => b > a ? b : a);
@@ -665,16 +677,19 @@ class QuestLogic {
         for (final k in kids) {
           final weight = useEqual ? 1.0 : raw[k.id]!;
           sumW += weight;
-          sumP += calc(k.id) * weight;
+          sumP += (out[k.id] ?? 0) * weight;
         }
         value = sumW <= 0 ? 0 : sumP / sumW;
       }
-      out[id] = value;
-      return value;
+      leaves[id] = leafTotal;
+      minutes[id] = spent;
+      counts[id] = milestones;
+      out[id] = self.status == QuestStatus.done ? 1.0 : value;
+      visiting.remove(id);
     }
 
     for (final q in pool) {
-      calc(q.id);
+      calc(q);
     }
     return out;
   }
