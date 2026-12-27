@@ -1,7 +1,7 @@
 name: Build for local signing
 on:
   push:
-    branches: [codex/storage-reliability]
+    branches: [codex/allone-2.1.0]
     paths: ['.github/workflows/local-signing.yml', 'tool/update-public.txt']
   workflow_dispatch:
 permissions:
@@ -54,6 +54,24 @@ jobs:
           path: staging/*
           if-no-files-found: error
           retention-days: 3
+      - name: 为 Android 构建配置 Maven Central 的 Google 镜像
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central-mirror.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories.maven { url = mirror }
+            settings.pluginManagement.repositories.google()
+            settings.pluginManagement.repositories.gradlePluginPortal()
+          }
+          beforeProject { project ->
+            project.buildscript.repositories.maven { url = mirror }
+            project.repositories.whenObjectAdded { repo ->
+              if (repo.name == 'MavenRepo' && repo.hasProperty('url') && repo.url?.host == 'repo.maven.apache.org') repo.url = mirror
+            }
+          }
+          GRADLE
       - name: 临时签名仅供构建，分片保存以便本机重新签名
         if: runner.os == 'Linux'
         run: |
