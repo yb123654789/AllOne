@@ -19,9 +19,9 @@ $vault=Join-Path $KeyDirectory 'AllOne.p12'
 $protected=Join-Path $KeyDirectory 'AllOne.dpapi'
 $helper=Join-Path $PSScriptRoot 'LocalUpdate.java'
 $public=Join-Path $PSScriptRoot 'update-public.txt'
-$apkName='AllOne-v2.0.1.apk'
-$setupName='AllOne_Setup_v2.0.1.exe'
-$zipName='AllOne-v2.0.1-Windows.zip'
+$apkName='AllOne-v2.1.0.apk'
+$setupName='AllOne_Setup_v2.1.0.exe'
+$zipName='AllOne-v2.1.0-Windows.zip'
 
 function Invoke-ApkTool {
     & java -jar $jar @args
@@ -43,7 +43,7 @@ if (!$BackupFile) {
     Assert-FileDigest $inputZip $ZipHash
     Assert-FileDigest $inputExe $SetupHash
     $manifest=& (Join-Path $BuildTools 'aapt2.exe') dump badging $inputApk
-    if ($LASTEXITCODE -ne 0 -or !$manifest[0].StartsWith("package: name='com.allone.allone' versionCode='9' versionName='2.0.1' ")) {
+    if ($LASTEXITCODE -ne 0 -or !$manifest[0].StartsWith("package: name='com.allone.allone' versionCode='10' versionName='2.1.0' ")) {
         throw 'Wrong package or version'
     }
     Invoke-ApkTool verify $inputApk

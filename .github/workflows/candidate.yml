@@ -1,12 +1,14 @@
 name: Candidate smoke tests
 on:
   push:
-    branches: [codex/storage-reliability]
+    branches: [codex/storage-reliability, codex/allone-2.1.0]
     paths:
       - '.github/workflows/candidate.yml'
       - 'tool/sign_android.sh'
       - 'android/app/build.gradle.kts'
       - 'tool/candidate.txt'
+      - 'tool/upgrade_android.sh'
+      - 'tool/upgrade_windows.ps1'
 permissions:
   contents: read
 jobs:
@@ -59,8 +61,17 @@ jobs:
           sed -i 's/compileSdk 34/compileSdk 36/' "$HOME"/.pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$signer" sign --ks "$SIGN_DIR/old.jks" --ks-key-alias demo --ks-pass env:OLD_PASS --out "$RUNNER_TEMP/legacy-test.apk" "$RUNNER_TEMP/legacy.apk"
+          curl -fsSL --retry 3 https://github.com/yb123654789/AllOne/releases/download/v2.0.1/AllOne-v2.0.1.apk -o "$RUNNER_TEMP/prior-test.apk"
+          echo "f2f73efe6027a02e31ef24ebf740de2c1210b39e9b31e988bb29cc4b5bf0ec76  $RUNNER_TEMP/prior-test.apk" | sha256sum -c -
+          bash tool/sign_android.sh "$RUNNER_TEMP/prior-test.apk"
           flutter build apk --release
-          bash tool/sign_android.sh build/app/outputs/flutter-apk/app-release.apk
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$signer" sign --rotation-min-sdk-version 33 --lineage "$SIGN_DIR/lineage" \
+            --ks "$SIGN_DIR/old.jks" --ks-key-alias demo --ks-pass env:OLD_PASS \
+            --next-signer --ks "$SIGN_DIR/new.jks" --ks-key-alias demo --ks-pass env:NEW_PASS \
+            --out "$apk.rotated" "$apk"
+          mv "$apk.rotated" "$apk"
+          "$signer" verify --verbose "$apk"
       - name: 配置临时模拟器
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
