@@ -11,8 +11,20 @@ import 'package:allone/features/todo/todo_models.dart';
 import 'package:allone/features/todo/todo_repository.dart';
 import 'support/mem_store.dart';
 
+class _TestStore extends MemStore {
+  String? failOnce;
+  @override
+  Future<void> write(String path, Map<String, dynamic> json) async {
+    if (failOnce != null && json['title'] == failOnce) {
+      failOnce = null;
+      throw StateError('模拟写入失败');
+    }
+    await super.write(path, json);
+  }
+}
+
 void main() {
-  late MemStore store;
+  late _TestStore store;
   late ProviderContainer scope;
   final now = DateTime(2026, 3, 1);
   final root = Quest(id: 'p', title: '期末复习', category: '学习', createdAt: now, updatedAt: now);
@@ -20,7 +32,7 @@ void main() {
       createdAt: now, updatedAt: now);
 
   setUp(() async {
-    store = MemStore();
+    store = _TestStore();
     scope = ProviderContainer(overrides: [
       jsonStoreProvider.overrideWith((_) async => store),
     ]);
@@ -115,6 +127,53 @@ void main() {
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect((await read(kids.first.id)).status, QuestStatus.active);
+  });
+
+  test('原父任务已移走时，恢复子项目后仍能在总览找到', () async {
+    final n = scope.read(questListProvider.notifier);
+    await store.write('quest/quests/a.json', leaf.toJson());
+    expect(await n.archive('a'), isNull);
+    expect(await n.archive('p'), isNull);
+    await expectLater(n.linkTodo('p', 't'), throwsStateError);
+    await n.restore('a');
+    expect((await read('a')).parentId, isEmpty);
+    expect(QuestLogic.roots(await scope.read(questListProvider.future)).single.id, 'a');
+    expect((await read('p')).archived, isTrue);
+  });
+
+  testWidgets('拆分中途写入失败只重试剩余内容，不产生重复', (tester) async {
+    await open(tester);
+    store.failOnce = '第二步';
+    await tester.tap(find.text('拆分'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '第一步\n第二步\n第三步');
+    await tester.tap(find.text('添加子项目'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '第二步\n第三步');
+    await tester.tap(find.text('添加子项目'));
+    await tester.pumpAndSettle();
+    final kids = QuestLogic.childrenOf(await scope.read(questListProvider.future), 'p');
+    expect(kids.map((q) => q.title), ['第一步', '第二步', '第三步']);
+  });
+
+  testWidgets('展开后直接给子项目加待办，父任务可勾选同一条', (tester) async {
+    await store.write('quest/quests/a.json', leaf.toJson());
+    await open(tester);
+    await tester.tap(find.byTooltip('展开子项目'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('调整 / 操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加下一步到待办'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '复习缓存');
+    await tester.tap(find.text('添加并关联'));
+    await tester.pumpAndSettle();
+    expect((await read('p')).todoIds, isEmpty);
+    expect((await read('a')).todoIds.single, (await scope.read(todoListProvider.future)).single.id);
+    expect(find.text('待办 · 计组 · 复习缓存'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('step-p')));
+    await tester.pumpAndSettle();
+    expect((await scope.read(todoListProvider.future)).single.status, TodoStatus.done);
   });
 
   testWidgets('主任务可直接勾选，撤销恢复暂停状态', (tester) async {

@@ -70,15 +70,16 @@ Future<void> addQuestSteps(BuildContext context, WidgetRef ref, Quest parent,
     context: context,
     barrierDismissible: false,
     builder: (_) => _AddSteps(parent: parent, children: children,
-      save: (title) async {
+      save: (titles, saved) async {
         if (children) {
-          await quests.createChild(parent.id, title: title);
+          await quests.createChildren(parent.id, titles, onSaved: saved);
         } else {
           final now = DateTime.now();
           final id = AppPaths.newId();
-          await todos.saveItem(TodoItem(id: id, title: title, createdAt: now, updatedAt: now));
+          await todos.saveItem(TodoItem(id: id, title: titles.single, createdAt: now, updatedAt: now));
           try {
             await quests.linkTodo(parent.id, id);
+            saved();
           } catch (_) {
             throw const FormatException('待办已保存，关联失败。请在详情中关联已有待办。');
           }
@@ -94,7 +95,7 @@ Future<void> addQuestSteps(BuildContext context, WidgetRef ref, Quest parent,
 class _AddSteps extends StatefulWidget {
   final Quest parent;
   final bool children;
-  final Future<void> Function(String) save;
+  final Future<void> Function(List<String>, VoidCallback) save;
   const _AddSteps({required this.parent, required this.children, required this.save});
   @override
   State<_AddSteps> createState() => _AddStepsState();
@@ -120,23 +121,20 @@ class _AddStepsState extends State<_AddSteps> {
       return;
     }
     setState(() { _saving = true; _error = null; });
-    while (lines.isNotEmpty) {
-      try {
-        await widget.save(lines.first);
-        _count++;
-        lines.removeAt(0);
-      } catch (e) {
-        if (!mounted) return;
-        if (e is FormatException && e.message.startsWith('待办已保存')) {
-          lines.removeAt(0);
-          _error = e.message;
-        } else {
-          _error = '保存失败，已保留未保存的内容';
-        }
-        _text.text = lines.join('\n');
-        setState(() => _saving = false);
-        return;
+    final before = _count;
+    try {
+      await widget.save(lines, () => _count++);
+    } catch (e) {
+      if (!mounted) return;
+      if (e is FormatException && e.message.startsWith('待办已保存')) {
+        _text.clear();
+        _error = e.message;
+      } else {
+        _text.text = lines.skip(_count - before).join('\n');
+        _error = '保存失败，已保留未保存的内容';
       }
+      setState(() => _saving = false);
+      return;
     }
     if (mounted) Navigator.pop(context, _count);
   }

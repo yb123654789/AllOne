@@ -17,6 +17,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: 拦截误提交的签名材料
+        shell: python
+        run: |
+          import subprocess
+          paths = subprocess.check_output(["git", "ls-files", "-z"]).lower().split(b"\0")
+          for path in paths:
+              parts = path.split(b"/")
+              if (path.endswith((b".jks", b".keystore", b".p12", b".pfx", b".seed", b".dpapi"))
+                      or parts[-1] == b"key.properties" or b"allone-signing-private" in parts):
+                  raise SystemExit("发现签名文件或本地凭据目录，请移出仓库并检查是否需要轮换")
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

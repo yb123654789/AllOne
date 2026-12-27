@@ -611,8 +611,16 @@ class QuestDetailPage extends ConsumerWidget {
         ],
       ),
     );
-    if (picked == null) return;
-    await ref.read(questListProvider.notifier).linkTodo(q.id, picked);
+    if (picked == null || !context.mounted) return;
+    try {
+      await ref.read(questListProvider.notifier).linkTodo(q.id, picked);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('关联失败，请检查任务是否仍在列表中')),
+        );
+      }
+    }
   }
 
   // ── 投入记录 ────────────────────────────────────────────────────────────

@@ -309,14 +309,15 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
       tooltip: '调整 / 操作',
       onSelected: (v) => _act(context, ref, q, v),
       itemBuilder: (_) => [
-        const PopupMenuItem(
-          value: 'open',
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.open_in_new, size: 18),
-            title: Text('打开'),
+        if (q.isLive)
+          const PopupMenuItem(
+            value: 'todo',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.add_task, size: 18),
+              title: Text('添加下一步到待办'),
+            ),
           ),
-        ),
         const PopupMenuItem(
           value: 'add',
           child: ListTile(
@@ -422,12 +423,8 @@ class _SubQuestRowState extends ConsumerState<_SubQuestRow> {
     final n = ref.read(questListProvider.notifier);
     String? err;
     switch (v) {
-      case 'open':
-        if (!context.mounted) return;
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => QuestDetailPage(questId: q.id)),
-        );
+      case 'todo':
+        await addQuestSteps(context, ref, q);
         return;
       case 'add':
         await addSubQuest(context, ref, q.id);
