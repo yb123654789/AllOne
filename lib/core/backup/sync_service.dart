@@ -233,8 +233,6 @@ class SyncService {
       return;
     }
     final tree = DataTree(root);
-    await tree.checkpoint();
-    check();
     await tree.change((dir) async {
       check();
       for (final e in changes.entries) {
@@ -252,6 +250,6 @@ class SyncService {
         }
       }
       await _save(dir, local);
-    });
+    }, saveOriginal: true);
   }
 }

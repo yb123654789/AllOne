@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../storage/app_paths.dart';
 import '../storage/storage_providers.dart';
+import '../storage/space.dart';
 import '../storage/vault.dart';
 import 'backup_service.dart';
 import 'sync_service.dart';
@@ -29,7 +30,7 @@ Future<String?> askPassword(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (create)
-                const Text('至少 10 个字符。忘记口令无法恢复。原有备份、外链、地图、文件名及临时预览不受此口令保护。'),
+                const Text('至少 10 个字符。忘记口令无法恢复。旧恢复点需在「本地恢复点」单独加密。原有备份、外链、地图、文件名和临时预览不受此口令保护。'),
               TextField(
                 autofocus: true,
                 obscureText: true,
@@ -342,7 +343,7 @@ class RecoveryTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => ListTile(
     leading: const Icon(Icons.restore),
     title: const Text('本地恢复点'),
-    subtitle: const Text('恢复升级前的内容，保留当前应用版本和加密设置。'),
+    subtitle: const Text('查看占用空间、加密旧副本或恢复数据。恢复时保留当前版本和加密设置。'),
     onTap: () async {
       try {
         final service = Recovery(await AppPaths.dataRoot());
@@ -352,17 +353,56 @@ class RecoveryTile extends ConsumerWidget {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('暂无本地恢复点')));
           return;
         }
+        final plain = <Directory>[];
+        for (final entry in points) {
+          if (!await Vault.isEncrypted(entry)) plain.add(entry);
+        }
+        if (!context.mounted) return;
+        // 文件大小在对话框打开后再计算，避免附件多时阻塞选择。
+        final size = Space.size(service.tree.recovery);
         final point = await showDialog<Directory>(
           context: context,
-          builder: (ctx) => SimpleDialog(title: const Text('选择恢复时间'), children: [
+          builder: (ctx) => SimpleDialog(title: const Text('本地恢复点'), children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: FutureBuilder<int>(
+                future: size,
+                builder: (_, result) => Text(
+                  '共 ${points.length} 份，明文 ${plain.length} 份。'
+                  '${result.hasData ? '目录占用 ${(result.data! / 1048576).toStringAsFixed(1)} MiB' : result.hasError ? '无法读取大小' : '正在统计大小…'}',
+                ),
+              ),
+            ),
+            if (Vault.current != null && plain.isNotEmpty)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, service.tree.recovery),
+                child: const Text('用当前口令加密明文恢复点'),
+              ),
             for (final entry in points)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(ctx, entry),
-                child: Text(Recovery.created(entry).toString().split('.').first),
+                child: Text(
+                  "${Recovery.created(entry).toString().split('.').first}  "
+                  "${plain.contains(entry) ? '明文' : '已加密'}",
+                ),
               ),
           ]),
         );
         if (point == null || !context.mounted) return;
+        if (point.path == service.tree.recovery.path) {
+          if (!await confirmData(
+            context,
+            '加密 ${plain.length} 份明文恢复点？',
+            '将逐份验证并替换旧副本。请记住当前口令，即使日后关闭本地加密，恢复时仍需此口令。'
+            '已加密的副本和外部备份保持原样。中断后可继续处理剩余副本。',
+          )) return;
+          if (!context.mounted) return;
+          await runDataAction(context, ref, () async {
+            await service.protect(plain);
+            return false;
+          });
+          return;
+        }
         final locked = await Vault.isEncrypted(point);
         if (!context.mounted) return;
         final password = locked ? await askPassword(context, '输入创建时的口令') : null;

@@ -14,16 +14,23 @@ class Recovery {
 
   Recovery(Directory root) : tree = DataTree(root);
 
-  Future<List<Directory>> points() async {
-    if (!await tree.recovery.exists()) return [];
-    final result = <Directory>[];
-    await for (final entry in tree.recovery.list(followLinks: false)) {
-      if (entry is Directory && RegExp(r'^v2-[0-9]{13}-[a-f0-9-]+$').hasMatch(p.basename(entry.path))) {
-        result.add(entry);
-      }
+  Future<List<Directory>> points() => tree.recoveryPoints();
+
+  /// 只处理本次明确选择的旧副本。一个完成后才开始下一个，失败时可重试。
+  Future<void> protect(List<Directory> selected) async {
+    final vault = Vault.current;
+    if (vault == null || Vault.home?.path != tree.root.path ||
+        !await Vault.isEncrypted(tree.root)) {
+      throw const FormatException('请先开启并解锁本地加密');
     }
-    result.sort((a, b) => b.path.compareTo(a.path));
-    return result;
+    final allowed = (await points()).map((d) => d.path).toSet();
+    if (selected.any((d) => !allowed.contains(d.path))) {
+      throw const FormatException('找不到此恢复点');
+    }
+    for (final dir in selected) {
+      if (await Vault.isEncrypted(dir)) continue;
+      await Vault.protectPoint(dir, vault);
+    }
   }
 
   static DateTime created(Directory point) {
@@ -32,6 +39,7 @@ class Recovery {
   }
 
   Future<void> restore(Directory point, {String? password}) async {
+    final expected = DataTree.revision;
     if (!(await points()).any((d) => d.path == point.path)) {
       throw const FormatException('找不到此恢复点');
     }
@@ -44,9 +52,7 @@ class Recovery {
     if (await marker.exists() && jsonDecode(await marker.readAsString())['version'] != DataTree.schema) {
       throw const FormatException('恢复点的数据版本不兼容');
     }
-    final expected = DataTree.revision;
     await Space.check(tree.root, await Space.size(tree.root) + await Space.size(point));
-    await tree.checkpoint();
     await tree.change((stage) async {
       if (DataTree.revision != expected) throw StateError('数据已变化，请重试');
       var count = 0;
@@ -66,6 +72,6 @@ class Recovery {
       await File(p.join(stage.path, '.schema')).writeAsString(
         jsonEncode({'version': DataTree.schema}), flush: true,
       );
-    }, preserve: false);
+    }, preserve: false, saveOriginal: true);
   }
 }

@@ -121,11 +121,11 @@ class BackupService {
         )) {
           if (entity is! File) continue;
           if (isBackupTempArtifact(entity.path)) continue;
-          if (p.basename(entity.path) == '.schema') continue;
           final rel = p
               .relative(entity.path, from: root.path)
               .replaceAll('\\', '/');
 
+          if (rel == '.schema') continue;
           if (include == null ? rel.startsWith('.sync/') : !include(rel)) {
             continue;
           }
@@ -231,12 +231,34 @@ class BackupService {
       for (final field in ['title', 'plainText', 'createdAt', 'updatedAt']) {
         if (data[field] != null && data[field] is! String) invalid();
       }
-      if (data['media'] != null && !rows(data['media'])) invalid();
+      final media = data['media'];
+      if (media != null) {
+        if (!rows(media)) invalid();
+        for (final row in media as List) {
+          for (final field in ['file', 'external', 'note']) {
+            if (row[field] != null && row[field] is! String) invalid();
+          }
+          if (row['size'] != null && row['size'] is! num) invalid();
+        }
+      }
       if (data['tags'] != null && data['tags'] is! List) invalid();
       if (data['pinned'] != null && data['pinned'] is! bool) invalid();
       if (dir == 'diary/entries') {
         for (final field in ['timeStamp','locationStamp']) {
           if (data[field] != null && data[field] is! Map) invalid();
+        }
+        final time = data['timeStamp'], location = data['locationStamp'];
+        if (time != null) {
+          if (time['enabled'] != null && time['enabled'] is! bool) invalid();
+          if (time['pinTop'] != null && time['pinTop'] is! bool) invalid();
+          if (time['nodeDate'] != null && time['nodeDate'] is! String) invalid();
+        }
+        if (location != null) {
+          if (location['enabled'] != null && location['enabled'] is! bool) invalid();
+          if (location['name'] != null && location['name'] is! String) invalid();
+          for (final field in ['lat', 'lng']) {
+            if (location[field] != null && location[field] is! num) invalid();
+          }
         }
         if (data['templateId'] != null && data['templateId'] is! String) invalid();
       }
@@ -247,7 +269,9 @@ class BackupService {
       for (final row in items as List) {
         final key = row['id'], date = row['date'];
         if (key is! String || key.isEmpty || !ids.add(key) ||
-            date is! String || DateTime.tryParse(date) == null) invalid();
+            date is! String || DateTime.tryParse(date) == null) {
+          invalid();
+        }
         for (final field in ['archived', 'repeatYearly']) {
           if (row[field] != null && row[field] is! bool) invalid();
         }
@@ -260,7 +284,9 @@ class BackupService {
     } else if (dir == 'ledger/transactions') {
       final account = data['accountId'], month = data['month'];
       if (account is! String || month is! String || '${account}_$month' != id ||
-          !rows(data['records'])) invalid();
+          !rows(data['records'])) {
+        invalid();
+      }
     }
   }
 
@@ -274,7 +300,17 @@ class BackupService {
     final protect = Vault.protected(name);
     Stream<List<int>> contents() =>
         from != null && protect ? from.open(f, name) : f.openRead();
-    if (name.endsWith('.json') && !name.contains('/media/')) {
+    if (name.toLowerCase().endsWith('.json') && !name.contains('/media/')) {
+      // Windows 不能让大小写不同的路径绕过记录校验并覆盖同名文件。
+      final parts = name.split('/');
+      if ((parts.length > 1 && parts.first != parts.first.toLowerCase()) ||
+          (parts.length > 2 && parts[1] != parts[1].toLowerCase()) ||
+          (parts.length > 4 && parts[0] == 'notes' && parts[3] != 'entries') ||
+          (name.toLowerCase() == 'calendar/special_days.json' &&
+              name != 'calendar/special_days.json') ||
+          !name.endsWith('.json')) {
+        throw const FormatException('记录路径大小写不符');
+      }
       final decoded = jsonDecode(
         await contents().transform(utf8.decoder).join(),
       );
@@ -292,7 +328,18 @@ class BackupService {
   static Future<void> unpack(String zipPath, Directory stage) async {
     final input = InputFileStream(zipPath);
     try {
-      final archive = ZipDecoder().decodeBuffer(input);
+      final length = input.length;
+      final decoder = ZipDecoder();
+      final archive = decoder.decodeBuffer(input);
+      // archive 会合并同名项。先核对原始目录和文件尾，避免静默选中最后一项。
+      final directory = decoder.directory;
+      final end = directory.filePosition;
+      if (end < 0 || end + 22 > length ||
+          end + 22 + input.subset(end + 20, 2).readUint16() != length ||
+          directory.totalCentralDirectoryEntries != directory.fileHeaders.length ||
+          directory.fileHeaders.length != archive.length) {
+        throw const FormatException('备份目录不完整或有重复文件');
+      }
       final expected = archive.fold<int>(0, (sum, file) => sum + file.size);
       await Space.check(stage, expected);
       final seen = <String>{};
@@ -300,7 +347,11 @@ class BackupService {
         if (file.isSymbolicLink) throw const FormatException('备份不得含链接');
         if (!file.isFile) continue;
         final rel = DataTree.safeName(file.name);
-        if (rel == '.schema' || !seen.add(rel.toLowerCase())) {
+        final key = rel.toLowerCase();
+        if (key == '.schema' ||
+            (key == Vault.marker && rel != Vault.marker) ||
+            (key.startsWith('.sync/') && !rel.startsWith('.sync/')) ||
+            !seen.add(key)) {
           throw const FormatException('备份路径冲突');
         }
         final out = File(p.join(stage.path, rel));

@@ -27,6 +27,10 @@ class _MemStore extends JsonStore {
   }
 
   @override
+  Future<Map<String, dynamic>?> readForEdit(String relativePath) =>
+      read(relativePath);
+
+  @override
   Future<void> write(String relativePath, Map<String, dynamic> json) async {
     data[relativePath] = Map<String, dynamic>.from(json);
   }

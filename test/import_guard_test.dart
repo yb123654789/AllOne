@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:archive/archive_io.dart';
+
 import 'package:allone/core/backup/backup_service.dart';
 import 'package:allone/core/backup/recovery.dart';
 import 'package:allone/core/storage/data_tree.dart';
@@ -30,7 +32,10 @@ void main() {
     expect(await DataTree(local.root).stage.exists(),isFalse);
   });
   test('记录必须匹配路径及类型，保留兼容的列表',(){
-    for(final bad in [{}, {'id':'two'}, {'id':'one','media':[1]}, {'id':'one','plainText':false}]){
+    for(final bad in [{}, {'id':'two'}, {'id':'one','media':[1]}, {'id':'one','plainText':false},
+      {'id':'one','media':[{'size':'x'}]},
+      {'id':'one','timeStamp':{'enabled':1}},
+      {'id':'one','locationStamp':{'lat':'x'}}]){
       expect(()=>BackupService.validateRecord(diary,Map<String,dynamic>.from(bad)),throwsFormatException);
     }
     for(final path in ['habit/logs/h.json','quest/logs/q.json']){
@@ -40,6 +45,29 @@ void main() {
     expect(()=>BackupService.validateRecord('calendar/special_days.json',{'specialDays':[{}]}),throwsFormatException);
     expect(()=>BackupService.validateRecord('ledger/transactions/a_2026-01.json',{'accountId':'b','month':'2026-01','records':[]}),throwsFormatException);
   });
+  test('同名条目和缺损文件尾都在落盘前拒绝', () async {
+    final archive = Archive()
+      ..addFile(ArchiveFile.string(diary, '{"id":"one"}'))
+      ..addFile(ArchiveFile.string('diary/entries/two.json', '{"id":"two"}'));
+    final bytes = ZipEncoder().encode(archive)!;
+    final duplicate = bytes.toList();
+    // 同时改写本地文件头与中央目录，构造两个同名条目。
+    for (var i = 0; i <= duplicate.length - 8; i++) {
+      if (String.fromCharCodes(duplicate, i, i + 8) == 'two.json') {
+        duplicate.setRange(i, i + 3, 'one'.codeUnits);
+      }
+    }
+    for (final payload in [duplicate, bytes.sublist(0, bytes.length - 1)]) {
+      final zip = await File(p.join(base.path, 'case.zip')).writeAsBytes(payload);
+      await expectLater(
+        BackupService.restoreFromZip(zip.path, destination: local.root),
+        throwsFormatException,
+      );
+      expect((await local.read(diary))!['plainText'], '原件');
+      expect(await Recovery(local.root).points(), isEmpty);
+    }
+  });
+
   test('先留原件，再导入并可回滚，多重后缀附件保留',() async {
     const media='diary/entries/one/media/1700000000000_notes.txt.tmp';
     const photo='diary/entries/one/media/1700000000000-0.jpg';

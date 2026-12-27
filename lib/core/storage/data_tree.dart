@@ -118,6 +118,34 @@ class DataTree {
     }
   });
 
+  // 旧恢复点单独转换时也使用同一条队列。仅处理能确认属于应用的目录。
+  static final _pointName = RegExp(r'^v2-[0-9]{13}-[a-f0-9-]+$');
+
+  Future<List<Directory>> recoveryPoints() => _queue.run(() async {
+    if (!await recovery.exists()) return <Directory>[];
+    final entries = await recovery.list(followLinks: false).toList();
+    final names = <String>{};
+    for (final entry in entries.whereType<Directory>()) {
+      final base = p.basename(entry.path);
+      if (_pointName.hasMatch(base)) names.add(base);
+      if (base.endsWith('.previous')) {
+        final original = p.basenameWithoutExtension(base);
+        if (_pointName.hasMatch(original)) names.add(original);
+      }
+    }
+    final points = <Directory>[];
+    for (final name in names) {
+      final point = DataTree(Directory(p.join(recovery.path, name)));
+      if (await FileSystemEntity.isLink(point.root.path)) continue;
+      if (await point.previous.exists()) {
+        if (await FileSystemEntity.isLink(point.previous.path)) continue;
+        await point.recover();
+      }
+      if (await point.root.exists()) points.add(point.root);
+    }
+    return points..sort((a, b) => b.path.compareTo(a.path));
+  });
+
   Future<Directory> checkpoint() => _queue.run(_checkpoint);
 
   Future<Directory> _checkpoint() async {

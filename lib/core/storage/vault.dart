@@ -199,8 +199,25 @@ class Vault {
 
   /// 转换时从原目录读取，全部成功后再切换；不在原文件上原地加解密。
   static Future<void> convertTree(Directory dir, Vault? next) async {
-    final before = current;
+    await _convert(dir, current, next);
+    home = dir;
+    current = next;
+  }
+
+  /// 恢复点与主库独立切换。已加密的旧副本继续沿用各自原有的口令。
+  static Future<void> protectPoint(Directory dir, Vault target) =>
+      _convert(dir, null, target, snapshot: true);
+
+  static Future<void> _convert(
+    Directory dir,
+    Vault? before,
+    Vault? next, {
+    bool snapshot = false,
+  }) async {
     await DataTree(dir).change((stage) async {
+      if (snapshot && (current != next || await isEncrypted(dir))) {
+        throw StateError('加密状态已变化，请重新选择恢复点');
+      }
       await for (final f in dir.list(recursive: true, followLinks: false)) {
         if (f is Link) throw const FormatException('无法加密链接目录');
         if (f is! File) continue;
@@ -222,7 +239,8 @@ class Vault {
       }
       if (next != null) await next.descriptor(stage);
     }, preserve: false);
-    home = dir;
-    current = next;
+    if (snapshot && await DataTree(dir).previous.exists()) {
+      throw const FormatException('恢复点已转换，旧副本仍被占用。请关闭占用程序并重新打开恢复点列表。');
+    }
   }
 }

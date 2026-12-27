@@ -22,6 +22,7 @@ class JsonStore {
   final bool useIndex;
 
   RecordIndex? _index;
+  int _generation = DataTree.generation;
   final _indexReads = EditQueue();
   void resetIndex() {
     _index?.close();
@@ -52,6 +53,10 @@ class JsonStore {
       ? Future.value(null)
       : _indexReads.run(() async {
           try {
+            if (_generation != DataTree.generation) {
+              resetIndex();
+              _generation = DataTree.generation;
+            }
             final index = _index ??= RecordIndex();
             if (!index.ready(dir)) {
               final start = DataTree.revision;
