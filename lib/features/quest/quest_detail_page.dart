@@ -77,6 +77,7 @@ class QuestDetailPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(q.title.isEmpty ? '未命名任务' : q.title),
         actions: [
+          if (q.parentId.isEmpty)
           IconButton(
             tooltip: q.pinned ? '取消钉住' : '钉住（当前重心）',
             icon: Icon(q.pinned ? Icons.push_pin : Icons.push_pin_outlined),
@@ -132,7 +133,7 @@ class QuestDetailPage extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 32),
         children: [
           if (stalled)
             Container(
@@ -157,17 +158,17 @@ class QuestDetailPage extends ConsumerWidget {
               ),
             ),
           _headCard(context, ref, q, today, logs, progress, progressNote),
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           QuestSubtree(parentId: q.id),
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           _milestones(context, ref, q, kids.isNotEmpty),
           if (q.media.isNotEmpty) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 6),
             _attachments(context, ref, q),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           _actions(context, ref, q),
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           _invest(context, ref, q, logs, today),
         ],
       ),
@@ -232,7 +233,7 @@ class QuestDetailPage extends ConsumerWidget {
     final overdue = QuestLogic.isOverdue(q, today);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -795,7 +796,7 @@ class QuestDetailPage extends ConsumerWidget {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 6),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(

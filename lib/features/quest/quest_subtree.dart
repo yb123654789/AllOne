@@ -43,7 +43,7 @@ class QuestSubtree extends ConsumerWidget {
     final resolvedCount = kids.where(QuestLogic.isResolved).length;
 
     final content = Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+        padding: embedded ? EdgeInsets.zero : const EdgeInsets.fromLTRB(14, 6, 8, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -77,7 +77,7 @@ class QuestSubtree extends ConsumerWidget {
                 ),
               ],
             ),
-            if (kids.isNotEmpty)
+            if (resolvedCount > 0 || (hideResolved && kids.isNotEmpty && all.any((q) => !q.archived && QuestLogic.isResolved(q) && q.parentId.isNotEmpty)))
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(

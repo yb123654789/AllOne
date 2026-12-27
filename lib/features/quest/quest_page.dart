@@ -36,7 +36,7 @@ extension on QuestFilter {
 /// 任务总览页：**当前重心**（钉住的）排最前，其余按状态分组。
 ///
 /// 这一页要回答的问题只有一个：**接下来我的力气该放哪**。
-/// 所以：只列**顶层任务**（子项目在详情页里管理，否则总览会被层级淹掉），
+/// 默认折叠子项目，保留就地展开和处理下一步的入口。
 /// 每张卡片直接给出加权进度、目标日期倒数、最近活动 / 停滞天数。
 class QuestPage extends ConsumerStatefulWidget {
   const QuestPage({super.key});
@@ -130,7 +130,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     String today,
     QuestPlan plan,
   ) {
-    // 只列顶层任务：子项目在详情页里看（避免总览被层级淹掉）
+    // 分组只按顶层项目计数。
     final live = QuestLogic.roots(all);
     if (live.isEmpty) return _empty();
     final progress = plan.progress;
@@ -255,7 +255,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
       child: InkWell(
         onTap: () => _open(q),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -388,7 +388,6 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                   ),
                 ),
               ],
-              const SizedBox(height: 8),
               Row(
                 children: [
                   Flexible(child: _chip(q.category, AppTheme.primary)),
@@ -422,7 +421,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                     ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: LinearProgressIndicator(
@@ -452,21 +451,19 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                   )),
                 ],
               ),
-              if (step != null) ...[
-                const SizedBox(height: 8),
-                _nextStep(q, step, plan),
-              ],
-              if (q.isLive || kids.isNotEmpty)
-                Wrap(spacing: 6, children: [
+              if (step != null || kids.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Row(children: [
+                  if (step != null) Expanded(child: _nextStep(q, step, plan)),
                   if (kids.isNotEmpty)
-                    TextButton.icon(
+                    IconButton(
+                      tooltip: expanded ? '收起子项目' : '展开子项目',
                       onPressed: () => setState(() {
                         if (expanded) { _expanded.remove(q.id); } else { _expanded.add(q.id); }
                       }),
-                      icon: Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18),
-                      label: Text(expanded ? '收起' : '展开子项目'),
+                      icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
                     ),
-                  if (q.isLive)
+                  if (q.isLive && kids.isEmpty)
                     TextButton.icon(
                       onPressed: () async {
                         await addQuestSteps(context, ref, q, children: true);
@@ -476,12 +473,13 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                       label: const Text('拆分'),
                     ),
                   if (q.isLive && step?.kind != StepKind.plan)
-                    TextButton.icon(
+                    IconButton(
+                      tooltip: '加待办',
                       onPressed: () => addQuestSteps(context, ref, q),
-                      icon: const Icon(Icons.add_task, size: 16),
-                      label: const Text('加待办'),
+                      icon: const Icon(Icons.add_task, size: 20),
                     ),
                 ]),
+              ],
               if (expanded && kids.isNotEmpty)
                 QuestSubtree(parentId: q.id, embedded: true),
             ],
