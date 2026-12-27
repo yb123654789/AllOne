@@ -54,3 +54,11 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test --reporter expanded
         if: success() || failure()
+      - name: 周日补测习惯热力图的未来日期
+        run: |
+          # 周日位于热力图末尾，没有可点击的未来格子。只给补测进程选择相邻日期。
+          if [[ $(date -u +%u) == 7 ]]; then
+            zone=Pacific/Kiritimati
+            if [[ $(TZ="$zone" date +%u) == 7 ]]; then zone=Pacific/Pago_Pago; fi
+            TZ="$zone" flutter test test/habit_page_test.dart --plain-name '未来的日子不能选' --reporter expanded
+          fi
