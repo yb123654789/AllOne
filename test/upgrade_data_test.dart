@@ -23,7 +23,7 @@ void main() {
     const paths = [
       'diary/entries/one.json', 'notes/topics/t/entries/one.json',
       'habit/habits/one.json', 'todo/items/one.json', 'quest/quests/one.json',
-      'calendar/special_days/one.json', 'schedule/courses/one.json',
+      'schedule/courses/one.json',
       'ledger/accounts/one.json', 'settings/ui.json', 'drafts/diary/new.json',
     ];
     for (final path in paths) {
@@ -32,10 +32,16 @@ void main() {
         'tags': ['学习', '生活'], 'pinned': true,
       });
     }
+    const calendar = 'calendar/special_days.json';
+    await store.write(calendar, {
+      'specialDays': [
+        {'id': 'exam', 'name': '考试', 'date': '2026-12-29', 'repeatYearly': false},
+      ],
+    });
     const media = 'diary/entries/one/media/data.bin';
     await store.writeBytes(media, List.generate(2 * 1024 * 1024 + 9, (i) => i % 251));
     final digests = <String, String>{};
-    for (final path in [...paths, media]) {
+    for (final path in [...paths, calendar, media]) {
       digests[path] = await DataTree.hash(File(p.join(source.path, path)));
     }
     Future<void> compare(Directory root) async {

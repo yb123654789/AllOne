@@ -121,7 +121,9 @@ class DataTree {
   // 旧恢复点单独转换时也使用同一条队列。仅处理能确认属于应用的目录。
   static final _pointName = RegExp(r'^v2-[0-9]{13}-[a-f0-9-]+$');
 
-  Future<List<Directory>> recoveryPoints() => _queue.run(() async {
+  Future<List<Directory>> recoveryPoints() => _queue.run(_recoveryPoints);
+
+  Future<List<Directory>> _recoveryPoints() async {
     if (!await recovery.exists()) return <Directory>[];
     final entries = await recovery.list(followLinks: false).toList();
     final names = <String>{};
@@ -144,7 +146,47 @@ class DataTree {
       if (await point.root.exists()) points.add(point.root);
     }
     return points..sort((a, b) => b.path.compareTo(a.path));
+  }
+
+  /// 用户取消安装后再次更新，只有最新恢复点的全部路径与内容一致才可复用。
+  /// 仅在更新前使用，保留手动恢复和导入操作各自的历史记录。
+  Future<Directory> checkpointForUpdate() => _queue.run(() async {
+    final start = revision;
+    final points = await _recoveryPoints();
+    if (points.isNotEmpty) {
+      final last = points.first;
+      var same = false;
+      try {
+        same = await _matches(last);
+      } on FileSystemException {
+        // 无法验证的副本不得复用，下面改为另建一份。
+      }
+      if (revision != start) throw StateError('数据正在变化，请重试');
+      if (same) return last;
+    }
+    return _checkpoint();
   });
+
+  Future<bool> _matches(Directory point) async {
+    final files = <String, File>{};
+    await for (final entry in point.list(recursive: true, followLinks: false)) {
+      if (entry is Link) return false;
+      if (entry is File) {
+        files[p.relative(entry.path, from: point.path)] = entry;
+      }
+    }
+    await for (final entry in root.list(recursive: true, followLinks: false)) {
+      if (entry is Link) return false;
+      if (entry is! File) continue;
+      final saved = files.remove(p.relative(entry.path, from: root.path));
+      if (saved == null ||
+          await saved.length() != await entry.length() ||
+          await hash(saved) != await hash(entry)) {
+        return false;
+      }
+    }
+    return files.isEmpty;
+  }
 
   Future<Directory> checkpoint() => _queue.run(_checkpoint);
 

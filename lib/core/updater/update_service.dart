@@ -345,7 +345,7 @@ class UpdateService {
   // —— 数据安全 ——
 
   static Future<String> backupDataDir() async =>
-      (await DataTree(await AppPaths.dataRoot()).checkpoint()).path;
+      (await DataTree(await AppPaths.dataRoot()).checkpointForUpdate()).path;
 
   /// 是否需要「更新前备份」：从会删数据的旧版本升级时必须
   static bool needsBackupBeforeUpdate(String currentVersion) =>

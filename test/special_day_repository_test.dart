@@ -197,6 +197,33 @@ void main() {
     expect(rows.firstWhere((e)=>e.id=='b').date, '2027-03-12');
   });
 
+  test('两个页面容器同时修改同一日历，两条记录均落盘', () async {
+    await seed([]);
+    final other = ProviderContainer(
+      overrides: [
+        jsonStoreProvider.overrideWith((ref) async => JsonStore(temp)),
+      ],
+    );
+    addTearDown(other.dispose);
+    await Future.wait([
+      notifier().save(const SpecialDay(id: 'a', date: '2027-01-01')),
+      other.read(specialDayListProvider.notifier)
+          .save(const SpecialDay(id: 'b', date: '2027-01-02')),
+    ]);
+    expect((await reload()).map((e) => e.id), ['a', 'b']);
+  });
+
+  test('确认归档前已延期的日子保留在活动列表', () async {
+    await seed([const SpecialDay(id: 'exam', date: '2026-01-01')]);
+    await container.read(specialDayListProvider.future);
+    final n = notifier();
+    final pending = await n.pendingArchive(today: today);
+    expect(pending.single.id, 'exam');
+    await n.save(const SpecialDay(id: 'exam', date: '2027-01-01'));
+    expect(await n.archiveExpired([pending.single.id], today: today), 0);
+    expect((await reload()).single.archived, isFalse);
+  });
+
   test('损坏、错形及重复 ID 均禁止写回，修复后队列仍能工作', () async {
     await seed([]);
     await container.read(specialDayListProvider.future);

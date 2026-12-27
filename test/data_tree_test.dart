@@ -35,6 +35,27 @@ void main() {
       await tree.prepare();
       expect((await store.read('diary/a.json'))!['title'], '测试日记');
     });
+    test('重复更新只复用逐文件验过的副本，等长修改和删除都会新建', () async {
+      final first = await tree.checkpointForUpdate();
+      expect((await tree.checkpointForUpdate()).path, first.path);
+      await store.write('diary/a.json', {'title': '另一日记'});
+      final second = await tree.checkpointForUpdate();
+      expect(second.path, isNot(first.path));
+      await store.delete('diary/a.json');
+      final third = await tree.checkpointForUpdate();
+      expect(third.path, isNot(second.path));
+      expect(await tree.recoveryPoints(), hasLength(3));
+      expect((await JsonStore(first).read('diary/a.json'))!['title'], '测试日记');
+    });
+
+    test('最新恢复点内容损坏则重新创建，不能按文件长度复用', () async {
+      final first = await tree.checkpointForUpdate();
+      await JsonStore(first).write('diary/a.json', {'title': '坏的日记'});
+      final fresh = await tree.checkpointForUpdate();
+      expect(fresh.path, isNot(first.path));
+      expect((await JsonStore(fresh).read('diary/a.json'))!['title'], '测试日记');
+    });
+
     test('第二份记录损坏，第一份也不应替换', () async {
       final a = Archive()
         ..addFile(ArchiveFile.string('diary/a.json', '{}'))

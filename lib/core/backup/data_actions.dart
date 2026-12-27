@@ -395,7 +395,9 @@ class RecoveryTile extends ConsumerWidget {
             '加密 ${plain.length} 份明文恢复点？',
             '将逐份验证并替换旧副本。请记住当前口令，即使日后关闭本地加密，恢复时仍需此口令。'
             '已加密的副本和外部备份保持原样。中断后可继续处理剩余副本。',
-          )) return;
+          )) {
+            return;
+          }
           if (!context.mounted) return;
           await runDataAction(context, ref, () async {
             await service.protect(plain);

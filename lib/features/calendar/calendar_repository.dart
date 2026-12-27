@@ -72,11 +72,15 @@ class SpecialDayListNotifier extends AsyncNotifier<List<SpecialDay>> {
     if (ids.isEmpty) return 0;
     var count = 0;
     await _edit((rows) {
-      final selected = rows.where((e) => ids.contains(e.id) && !e.archived)
-          .map((e) => e.id).toList();
+      // 等待确认期间用户可能已修改日期，轮到本次操作时重新判断。
+      final date = today ?? AppTime.dateOnly(DateTime.now());
+      final wanted = ids.toSet();
+      final selected = SpecialDayLifecycle.expiredOneOffs(rows, date)
+          .where((e) => wanted.contains(e.id))
+          .map((e) => e.id)
+          .toList();
       count = selected.length;
-      return count == 0 ? rows : SpecialDayLifecycle.archive(
-          rows, selected, today ?? AppTime.dateOnly(DateTime.now()));
+      return count == 0 ? rows : SpecialDayLifecycle.archive(rows, selected, date);
     });
     return count;
   }

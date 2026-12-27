@@ -277,13 +277,20 @@ class _SpecialDaysPageState extends ConsumerState<SpecialDaysPage> {
 
   Future<void> _archive(List<SpecialDay> list, String today) async {
     if (list.isEmpty) return;
-    await ref
-        .read(specialDayListProvider.notifier)
-        .archiveExpired(list.map((e) => e.id).toList(), today: today);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已把 ${list.length} 条过期的日子移入回收站')),
-    );
+    try {
+      final count = await ref
+          .read(specialDayListProvider.notifier)
+          .archiveExpired(list.map((e) => e.id).toList(), today: today);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(count == 0 ? '所选日子已更新，无需归档' : '已把 $count 条过期的日子移入回收站')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('归档失败，请检查日历文件和存储空间。')),
+      );
+    }
   }
 
   @override
