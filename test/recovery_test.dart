@@ -15,9 +15,9 @@ void main() {
     final tree = DataTree(root);
     final recovery = Recovery(root);
     const path = 'diary/entries/a.json';
-    await store.write(path, {'n': 1});
+    await store.write(path, {'id':'a','n': 1});
     await tree.prepare();
-    await store.write(path, {'n': 2});
+    await store.write(path, {'id':'a','n': 2});
     await tree.recovery.createTemp('.partial-');
     final point = (await recovery.points()).single;
     await recovery.restore(point);

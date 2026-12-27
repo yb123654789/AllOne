@@ -23,8 +23,8 @@ class QuestListNotifier extends AsyncNotifier<List<Quest>> {
 
   @override
   Future<List<Quest>> build() async {
-    final list = await _allFromDisk();
-    return list;
+    final store = await ref.watch(jsonStoreProvider.future);
+    return store.scanObjects(_dir, Quest.fromJson).toList();
   }
 
   // ── 读写基础 ────────────────────────────────────────────────────────────

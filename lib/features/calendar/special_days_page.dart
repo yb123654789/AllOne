@@ -157,7 +157,8 @@ Future<void> showSpecialDayEditor(
     ),
   );
 
-  if (saved != true) return;
+  if (saved != true || !context.mounted) return;
+  try {
   final name = nameCtrl.text.trim();
   await ref
       .read(specialDayListProvider.notifier)
@@ -179,6 +180,13 @@ Future<void> showSpecialDayEditor(
                 repeatYearly: repeatYearly,
               ),
       );
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('保存失败，已保留原件。请检查数据和存储空间。')),
+      );
+    }
+  }
 }
 
 class _SpecialDaysPageState extends ConsumerState<SpecialDaysPage> {
@@ -197,8 +205,18 @@ class _SpecialDaysPageState extends ConsumerState<SpecialDaysPage> {
     _lifecycleRan = true;
     final today = AppTime.dateOnly(DateTime.now());
     final notifier = ref.read(specialDayListProvider.notifier);
-    await notifier.advanceRecurring(today: today);
-    final pending = await notifier.pendingArchive(today: today);
+    late final List<SpecialDay> pending;
+    try {
+      await notifier.advanceRecurring(today: today);
+      pending = await notifier.pendingArchive(today: today);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('特殊日子数据无法读取，已停止自动归档。')),
+        );
+      }
+      return;
+    }
     if (pending.isEmpty || !mounted) return;
     await _confirmArchive(pending, today);
   }

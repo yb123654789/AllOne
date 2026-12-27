@@ -181,4 +181,34 @@ void main() {
     expect(ids, containsAll(['old1', 'old2', 'new']));
     expect(ids.length, 3);
   });
+  test('并发保存、年度推进及归档共享最新状态', () async {
+    await seed([const SpecialDay(id: 'b', date: '2000-03-12', repeatYearly: true)]);
+    await container.read(specialDayListProvider.future);
+    final n = notifier();
+    await Future.wait<void>([
+      for (var i=0; i<20; i++) n.save(SpecialDay(id: 'x$i', date:'2026-01-01')),
+      n.advanceRecurring(today:today).then<void>((_) {}),
+      n.archiveExpired(['x0'], today:today).then<void>((_) {}),
+      n.save(const SpecialDay(id: 'new', date:'2027-01-01')),
+    ]);
+    final rows = await reload();
+    expect(rows.map((e)=>e.id).toSet(), hasLength(22));
+    expect(rows.firstWhere((e)=>e.id=='x0').archived, isTrue);
+    expect(rows.firstWhere((e)=>e.id=='b').date, '2027-03-12');
+  });
+
+  test('损坏、错形及重复 ID 均禁止写回，修复后队列仍能工作', () async {
+    await seed([]);
+    await container.read(specialDayListProvider.future);
+    const item = SpecialDay(id:'one',date:'2027-01-01');
+    for (final bad in ['{', '{}', '{"specialDays":[{}]}',
+      '{"specialDays":[{"id":"a","date":"2026-01-01"},{"id":"a","date":"2026-01-01"}]}']) {
+      await file().writeAsString(bad);
+      await expectLater(notifier().save(item),throwsFormatException);
+      expect(await file().readAsString(),bad);
+    }
+    await seed([]);
+    await notifier().save(item);
+    expect((await reload()).single.id,'one');
+  });
 }

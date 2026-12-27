@@ -1,3 +1,6 @@
+import '../../core/storage/edit_queue.dart';
+import '../../core/storage/data_tree.dart';
+import '../../core/storage/json_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/common.dart';
@@ -10,99 +13,106 @@ import 'special_day_lifecycle.dart';
 class SpecialDayListNotifier extends AsyncNotifier<List<SpecialDay>> {
   static const _path = 'calendar/special_days.json';
 
+  static final _edits = EditQueue();
+
+  static Future<List<SpecialDay>> _read(JsonStore store) async {
+    final json = await store.readForEdit(_path);
+    if (json == null) return [];
+    final raw = json['specialDays'];
+    if (raw is! List) throw const FormatException('特殊日子列表损坏，已保留原件');
+    final seen = <String>{};
+    final list = <SpecialDay>[];
+    for (final row in raw) {
+      if (row is! Map<String, dynamic> ||
+          row['id'] is! String || (row['id'] as String).isEmpty ||
+          !seen.add(row['id'] as String) || row['date'] is! String ||
+          DateTime.tryParse(row['date'] as String) == null) {
+        throw const FormatException('特殊日子记录异常，已保留原件');
+      }
+      try {
+        list.add(SpecialDay.fromJson(row));
+      } on TypeError {
+        throw const FormatException('特殊日子字段异常，已保留原件');
+      }
+    }
+    return list..sort((a, b) => a.date.compareTo(b.date));
+  }
+
   @override
-  Future<List<SpecialDay>> build() async {
-    final store = await ref.watch(jsonStoreProvider.future);
-    final json = await store.read(_path);
-    final list =
-        (json?['specialDays'] as List?)
-            ?.map((e) => SpecialDay.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        <SpecialDay>[];
-    list.sort((a, b) => a.date.compareTo(b.date));
-    return list;
-  }
+  Future<List<SpecialDay>> build() async =>
+      _read(await ref.watch(jsonStoreProvider.future));
 
-  /// 取当前列表；**尚未加载完成则先等待加载**。
-  ///
-  /// 这个方法是防「整表被清空」的关键：[_writeAll] 会重写整个
-  /// `special_days.json`。若这里退化成 `state.valueOrNull ?? []`，
-  /// 那么只要在数据还没加载好时触发一次写操作（例如刚打开 App 就点了保存），
-  /// 就会把磁盘上**所有**特殊日子覆盖成空列表。
-  Future<List<SpecialDay>> _listOrLoad() async {
-    final current = state.valueOrNull;
-    if (current != null) return current;
-    return await ref.read(specialDayListProvider.future);
-  }
-
-  /// 整表写回（按日期排序，磁盘格式保持稳定）
-  Future<void> _writeAll(List<SpecialDay> list) async {
-    final store = await ref.read(jsonStoreProvider.future);
-    final sorted = [...list]..sort((a, b) => a.date.compareTo(b.date));
-    await store.write(_path, {
-      'specialDays': sorted.map((e) => e.toJson()).toList(),
-    });
-    ref.invalidateSelf();
-  }
+  // 所有入口共享一条队列。每次轮到自己才读磁盘，避免从旧快照覆盖前一次修改。
+  Future<void> _edit(List<SpecialDay> Function(List<SpecialDay>) change) =>
+      _edits.run(() async {
+        final store = await ref.read(jsonStoreProvider.future);
+        final generation = DataTree.generation;
+        final current = await _read(store);
+        final next = change(current);
+        if (identical(next, current)) return;
+        if (generation != DataTree.generation) {
+          throw StateError('数据已切换，请重试');
+        }
+        final sorted = [...next]..sort((a, b) => a.date.compareTo(b.date));
+        await store.write(_path, {
+          'specialDays': sorted.map((e) => e.toJson()).toList(),
+        });
+        ref.invalidateSelf();
+      });
 
   Future<void> save(SpecialDay d) async {
-    final current = await _listOrLoad();
-    await _writeAll([...current.where((e) => e.id != d.id), d]);
+    await _edit((rows) => [...rows.where((e) => e.id != d.id), d]);
   }
 
-  /// 彻底删除（仅用于回收站里的「彻底删除」）
   Future<void> delete(String id) async {
-    final current = await _listOrLoad();
-    await _writeAll(SpecialDayLifecycle.remove(current, id));
+    await _edit((rows) => SpecialDayLifecycle.remove(rows, id));
   }
 
-  /// 把过期单次项移入回收站，返回归档条数
   Future<int> archiveExpired(List<String> ids, {String? today}) async {
     if (ids.isEmpty) return 0;
-    final current = await _listOrLoad();
-    final t = today ?? AppTime.dateOnly(DateTime.now());
-    await _writeAll(SpecialDayLifecycle.archive(current, ids, t));
-    return ids.length;
-  }
-
-  /// 从回收站恢复
-  Future<void> restore(String id) async {
-    final current = await _listOrLoad();
-    await _writeAll(SpecialDayLifecycle.restore(current, id));
-  }
-
-  /// 清空回收站（彻底删除全部已归档项），返回删除条数
-  Future<int> purgeAll() async {
-    final current = await _listOrLoad();
-    final trashed = SpecialDayLifecycle.trashed(current);
-    if (trashed.isEmpty) return 0;
-    await _writeAll(
-      SpecialDayLifecycle.removeAll(current, trashed.map((e) => e.id)),
-    );
-    return trashed.length;
-  }
-
-  /// 每年重复项推进到「下一次」（启动时 / 进入倒数日页时调用）。
-  ///
-  /// 无变化时不写盘。返回被推进的条数。
-  Future<int> advanceRecurring({String? today}) async {
-    final current = await _listOrLoad();
-    final t = today ?? AppTime.dateOnly(DateTime.now());
-    final next = SpecialDayLifecycle.advanceRecurring(current, t);
-    if (!SpecialDayLifecycle.changed(current, next)) return 0;
     var count = 0;
-    for (var i = 0; i < current.length; i++) {
-      if (current[i].date != next[i].date) count++;
-    }
-    await _writeAll(next);
+    await _edit((rows) {
+      final selected = rows.where((e) => ids.contains(e.id) && !e.archived)
+          .map((e) => e.id).toList();
+      count = selected.length;
+      return count == 0 ? rows : SpecialDayLifecycle.archive(
+          rows, selected, today ?? AppTime.dateOnly(DateTime.now()));
+    });
     return count;
   }
 
-  /// 已过期、等待用户确认归档的单次项
+  Future<void> restore(String id) async {
+    await _edit((rows) => SpecialDayLifecycle.restore(rows, id));
+  }
+
+  Future<int> purgeAll() async {
+    var count = 0;
+    await _edit((rows) {
+      final trashed = SpecialDayLifecycle.trashed(rows);
+      count = trashed.length;
+      return count == 0 ? rows : SpecialDayLifecycle.removeAll(
+          rows, trashed.map((e) => e.id));
+    });
+    return count;
+  }
+
+  Future<int> advanceRecurring({String? today}) async {
+    var count = 0;
+    await _edit((rows) {
+      final next = SpecialDayLifecycle.advanceRecurring(
+          rows, today ?? AppTime.dateOnly(DateTime.now()));
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].date != next[i].date) count++;
+      }
+      return count == 0 ? rows : next;
+    });
+    return count;
+  }
+
   Future<List<SpecialDay>> pendingArchive({String? today}) async {
-    final current = await _listOrLoad();
-    final t = today ?? AppTime.dateOnly(DateTime.now());
-    return SpecialDayLifecycle.expiredOneOffs(current, t);
+    final current = await _read(await ref.read(jsonStoreProvider.future));
+    return SpecialDayLifecycle.expiredOneOffs(
+        current, today ?? AppTime.dateOnly(DateTime.now()));
   }
 }
 

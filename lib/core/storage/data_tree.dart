@@ -19,6 +19,8 @@ class DataTree {
   static const schema = 2;
   static final _queue = EditQueue();
   static int revision = 0;
+  // 仅在整个数据目录被替换时改变，独立于普通单文件编辑。
+  static int generation = 0;
 
   static String safeName(String raw) {
     final path = raw.replaceAll('\\', '/');
@@ -77,6 +79,7 @@ class DataTree {
   Future<void> change(
     Future<void> Function(Directory) apply, {
     bool preserve = true,
+    bool saveOriginal = false,
   }) => _queue.run(() async {
     await recover();
     final start = revision;
@@ -89,6 +92,11 @@ class DataTree {
       }
       await apply(stage);
       if (start != revision) throw StateError('数据正在变化，请重试');
+      // 暂存区通过校验后才拍快照。已持有队列，不能再次排队等待自己。
+      if (saveOriginal && !await root.list().isEmpty) {
+        await _checkpoint();
+      }
+      if (start != revision) throw StateError('数据正在变化，请重试');
       await switchWhenIdle(root, () async {
         await root.rename(previous.path);
         try {
@@ -98,6 +106,7 @@ class DataTree {
           rethrow;
         }
       });
+      generation++;
       revision++;
       try {
         await previous.delete(recursive: true);
@@ -109,7 +118,9 @@ class DataTree {
     }
   });
 
-  Future<Directory> checkpoint() => _queue.run(() async {
+  Future<Directory> checkpoint() => _queue.run(_checkpoint);
+
+  Future<Directory> _checkpoint() async {
     final start = revision;
     await recovery.create(recursive: true);
     await Space.check(root, await Space.size(root));
@@ -123,7 +134,7 @@ class DataTree {
     } finally {
       if (await work.exists()) await work.delete(recursive: true);
     }
-  });
+  }
 
   /// 旧版没有格式标记。首次迁移只新增版本元数据，不改写原始条目。
   Future<void> prepare() async {

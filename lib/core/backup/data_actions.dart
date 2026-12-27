@@ -208,7 +208,7 @@ Future<void> restoreData(BuildContext context, WidgetRef ref) async {
       !await confirmData(
         context,
         '合并恢复',
-        '备份中的同名记录将替换本机版本，未包含的文件保留。需要足够的临时空间。'
+        '验证通过后，将先为现有数据创建恢复点，再替换同名记录。未包含的文件会保留，请预留足够空间。'
             '${encrypted && Vault.current == null ? '当前本地未加密，恢复后将以明文保存。' : ''}',
       )) {
     return;

@@ -43,7 +43,7 @@ Future<T> inFileOrder<T>(File file, Future<T> Function() action) async {
   }
 }
 
-/// Windows 的索引器等外部进程可能短暂占用文件。只重试共享冲突。
+/// Windows 的索引器等外部进程可能短暂占用文件。共享冲突退避重试，拒绝访问仅短暂重试两次，仍失败则上报。
 Future<void> _retrySharing(Future<void> Function() operation) async {
   for (var attempt = 0; ; attempt++) {
     try {
@@ -52,7 +52,8 @@ Future<void> _retrySharing(Future<void> Function() operation) async {
     } on FileSystemException catch (error) {
       if (!Platform.isWindows ||
           attempt >= 5 ||
-          !const <int>{32, 33}.contains(error.osError?.errorCode)) {
+          !(const <int>{32, 33}.contains(error.osError?.errorCode) ||
+              (error.osError?.errorCode == 5 && attempt < 2))) {
         rethrow;
       }
       await Future<void>.delayed(Duration(milliseconds: 20 << attempt));

@@ -39,20 +39,14 @@ class BackupOptions {
 class BackupService {
   BackupService._();
 
-  /// 判断某文件是否为「原子写入留下的临时文件」。
-  ///
-  /// 必须精确判断：早期实现用的是 `path.endsWith('.tmp')`，
-  /// 那会**误伤用户自己的附件** —— 只要有人的文件名正好以 `.tmp` 结尾，
-  /// 它就会被静默排除在备份之外（数据丢了都不知道）。
+  // 媒体目录允许多扩展名附件，仅排除原子写入生成的 UUID 临时文件。
+  static final _temporary = RegExp(
+    r'^allone\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$',
+  );
   static bool isBackupTempArtifact(String path) {
-    final name = p.posix.basename(path.replaceAll('\\', '/'));
-    // 原子写入产物：<真实文件名>.tmp（如 xxx.json.tmp / media.jpg.tmp）
-    if (name.endsWith('.tmp')) {
-      final base = name.substring(0, name.length - 4);
-      // 仅当去掉 .tmp 后看起来是个真实文件（含扩展名）才认定是临时文件
-      return p.extension(base).isNotEmpty;
-    }
-    return false;
+    final normalized = path.replaceAll('\\', '/');
+    return _temporary.hasMatch(p.posix.basename(normalized)) ||
+        (!normalized.split('/').contains('media') && normalized.endsWith('.json.tmp'));
   }
 
   /// 从附件文件名里解析创建时间（形如 `1787658907441_xxx.jpg`）。
@@ -60,9 +54,9 @@ class BackupService {
   /// 拿不到就返回 null（视为「无法判断时间」，一律保留）。
   static DateTime? mediaDateFromName(String path) {
     final name = p.posix.basenameWithoutExtension(path.replaceAll('\\', '/'));
-    final us = name.indexOf('_');
-    final head = us > 0 ? name.substring(0, us) : name;
-    final ms = int.tryParse(head);
+    final match = RegExp(r'^(\d{13})(?:_.*|-\d+)?$').firstMatch(name);
+    if (match == null) return null;
+    final ms = int.tryParse(match[1]!);
     if (ms == null || ms <= 0) return null;
     // 毫秒时间戳的合理范围：2001-09-09 ~ 2096 年
     if (ms < 1000000000000 || ms > 4000000000000) return null;
@@ -181,6 +175,7 @@ class BackupService {
     String? password,
   }) async {
     final root = destination ?? await AppPaths.dataRoot();
+    final expected = DataTree.revision;
     final inbox = await root.parent.createTemp('.allone-import-');
     try {
       await unpack(zipPath, inbox);
@@ -192,18 +187,80 @@ class BackupService {
           ? await Vault.unlock(inbox, password ?? '')
           : null;
       final to = Vault.home?.path == root.path ? Vault.current : null;
-      await Space.check(root, await Space.size(root) + await Space.size(inbox));
+      if (to == null && await Vault.isEncrypted(root)) {
+        throw const FormatException('请先解锁本地数据');
+      }
+      final currentSize = await Space.size(root);
+      await Space.check(root, 2 * currentSize + await Space.size(inbox));
       await DataTree(root).change((stage) async {
+        if (expected != DataTree.revision) throw StateError('导入期间数据已更改，请重试');
+        var count = 0;
         await for (final f in inbox.list(recursive: true, followLinks: false)) {
           if (f is! File) continue;
           final name = Vault.relative(f, inbox);
-          if (name == Vault.marker) continue;
+          if (name == Vault.marker || isBackupTempArtifact(name)) continue;
+          count++;
           final out = File(p.join(stage.path, name));
           await transfer(f, out, name, from, to);
         }
-      });
+        if (count == 0) throw const FormatException('备份中没有可恢复的数据');
+      }, saveOriginal: true);
     } finally {
       await inbox.delete(recursive: true);
+    }
+  }
+
+  /// 校验存储格式，保留旧版允许缺省的可选字段。附件不按记录解析。
+  static void validateRecord(String name, Object? data) {
+    Never invalid() => throw const FormatException('备份记录与存储格式不符，已保留原数据');
+    bool rows(Object? value) => value is List && value.every((row) => row is Map);
+    final dir = p.posix.dirname(name);
+    final id = p.posix.basenameWithoutExtension(name);
+    if (dir == 'habit/logs' || dir == 'quest/logs') {
+      if (!rows(data)) invalid();
+      return;
+    }
+    if (data is! Map<String, dynamic>) invalid();
+    const records = {
+      'diary/entries', 'diary/templates', 'notes/groups', 'notes/topics',
+      'habit/habits', 'todo/items', 'todo/templates', 'quest/quests',
+      'schedule/terms', 'schedule/courses', 'ledger/accounts',
+    };
+    if (records.contains(dir) || RegExp(r'^notes/topics/[^/]+/entries$').hasMatch(dir)) {
+      if (id.isEmpty || data['id'] != id) invalid();
+      for (final field in ['title', 'plainText', 'createdAt', 'updatedAt']) {
+        if (data[field] != null && data[field] is! String) invalid();
+      }
+      if (data['media'] != null && !rows(data['media'])) invalid();
+      if (data['tags'] != null && data['tags'] is! List) invalid();
+      if (data['pinned'] != null && data['pinned'] is! bool) invalid();
+      if (dir == 'diary/entries') {
+        for (final field in ['timeStamp','locationStamp']) {
+          if (data[field] != null && data[field] is! Map) invalid();
+        }
+        if (data['templateId'] != null && data['templateId'] is! String) invalid();
+      }
+    } else if (name == 'calendar/special_days.json') {
+      final items = data['specialDays'];
+      if (!rows(items)) invalid();
+      final ids = <String>{};
+      for (final row in items as List) {
+        final key = row['id'], date = row['date'];
+        if (key is! String || key.isEmpty || !ids.add(key) ||
+            date is! String || DateTime.tryParse(date) == null) invalid();
+        for (final field in ['archived', 'repeatYearly']) {
+          if (row[field] != null && row[field] is! bool) invalid();
+        }
+        for (final field in ['name','color','type','originDate','archivedAt']) {
+          if (row[field] != null && row[field] is! String) invalid();
+        }
+      }
+    } else if (name == 'schedule/sections.json') {
+      if (!rows(data['sections'])) invalid();
+    } else if (dir == 'ledger/transactions') {
+      final account = data['accountId'], month = data['month'];
+      if (account is! String || month is! String || '${account}_$month' != id ||
+          !rows(data['records'])) invalid();
     }
   }
 
@@ -221,9 +278,7 @@ class BackupService {
       final decoded = jsonDecode(
         await contents().transform(utf8.decoder).join(),
       );
-      if (decoded is! Map && decoded is! List) {
-        throw const FormatException('备份中含无效记录');
-      }
+      validateRecord(name, decoded);
     }
     await writeAtomic(out, (tmp) async {
       if (to != null && protect) {

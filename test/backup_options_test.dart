@@ -65,13 +65,15 @@ void main() {
       );
       expect(
         BackupService.isBackupTempArtifact(
-          r'x\diary\entries\a\media\p.jpg.tmp',
+          r'x\diary\entries\a\media\allone.12345678-1234-4234-8234-123456789abc.tmp',
         ),
         isTrue,
       );
     });
 
     test('不误伤名字以 .tmp 结尾的真实文件', () {
+      expect(BackupService.isBackupTempArtifact('a/media/p.jpg.tmp'), isFalse);
+      expect(BackupService.isBackupTempArtifact('a/media/1700000000000_notes.txt.tmp'), isFalse);
       // 早期实现用 endsWith('.tmp')，会把这类文件从备份里静默丢掉
       expect(
         BackupService.isBackupTempArtifact(r'x\todo\items\a.tmp'),

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -50,8 +51,16 @@ class _HomeShellState extends ConsumerState<HomeShell>
   }
 
   @override
+  void didHaveMemoryPressure() {
+    if (mounted) ref.read(jsonStoreProvider).valueOrNull?.resetIndex();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      // Android 私有目录由应用管理，写入与整库切换均负责失效。
+      // 桌面端仍重新读入外部编辑过的文档。
+      if (Platform.isAndroid) return;
       ref.read(jsonStoreProvider).valueOrNull?.resetIndex();
       if (ModalRoute.of(context)?.isCurrent == true) {
         ref.invalidate(jsonStoreProvider);
@@ -85,9 +94,16 @@ class _HomeShellState extends ConsumerState<HomeShell>
       // 倒数日生命周期：把「每年重复」的日子推进到下一次（生日过了自动滚到明年）。
       // 这里静默执行、不弹窗；过期**单次**项的归档需要用户确认，
       // 只在「特殊日子 · 倒数日」页里询问。
-      await ref
-          .read(specialDayListProvider.notifier)
-          .advanceRecurring(today: AppTime.dateOnly(DateTime.now()));
+      try {
+        await ref.read(specialDayListProvider.notifier)
+            .advanceRecurring(today: AppTime.dateOnly(DateTime.now()));
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('特殊日子未能更新，已保留原件。请检查文件或恢复备份。')),
+          );
+        }
+      }
     });
   }
 
