@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:path/path.dart' as p;
 
+import '../models/quest_models.dart';
+import '../todo/todo_models.dart';
 import '../storage/app_paths.dart';
 import '../storage/data_tree.dart';
 import '../storage/space.dart';
@@ -243,6 +245,39 @@ class BackupService {
       }
       if (data['tags'] != null && data['tags'] is! List) invalid();
       if (data['pinned'] != null && data['pinned'] is! bool) invalid();
+      // 在替换数据目录前按实际模型解码，额外检查会被容错解析静默过滤的元素。
+      if (dir == 'quest/quests' || dir == 'todo/items') {
+        void strings(Object? list) {
+          if (list != null && (list is! List || list.any((v) => v is! String))) invalid();
+        }
+        try {
+          if (dir == 'quest/quests') {
+            strings(data['todoIds']);
+            Quest.fromJson(data);
+          } else {
+            final pending = [data];
+            while (pending.isNotEmpty) {
+              final row = pending.removeLast();
+              strings(row['tags']);
+              final children = row['children'];
+              if (children == null) continue;
+              if (children is! List) invalid();
+              for (final child in children) {
+                if (child is! Map<String, dynamic> || child['id'] is! String ||
+                    (child['id'] as String).isEmpty) invalid();
+                pending.add(child);
+              }
+            }
+            TodoItem.fromJson(data);
+          }
+        } on TypeError {
+          invalid();
+        } on ArgumentError {
+          invalid();
+        } on StackOverflowError {
+          invalid();
+        }
+      }
       if (dir == 'diary/entries') {
         for (final field in ['timeStamp','locationStamp']) {
           if (data[field] != null && data[field] is! Map) invalid();

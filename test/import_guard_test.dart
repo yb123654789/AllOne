@@ -39,6 +39,15 @@ void main() {
       expect(await DataTree(local.root).stage.exists(),isFalse);
     });
   }
+  test('嵌套待办和混合类型关联也需要校验', () {
+    expect(()=>BackupService.validateRecord('quest/quests/a.json',
+      {'id':'a','todoIds':['ok',42]}),throwsFormatException);
+    expect(()=>BackupService.validateRecord('todo/items/a.json',
+      {'id':'a','children':[{'id':'b','children':[{'id':'c','deadline':42}]}]}),
+      throwsFormatException);
+    BackupService.validateRecord('todo/items/a.json',
+      {'id':'a','children':[{'id':'b'}]});
+  });
   test('错形日记拒绝导入，原件不变',() async {
     final before=await local.readText(diary);
     await source.writeText(diary,'[]');

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/storage/app_paths.dart';
 import '../../core/todo/todo_models.dart';
 import '../../core/todo/todo_repository.dart';
 import 'quest_models.dart';
@@ -65,7 +64,6 @@ Future<void> toggleAction(BuildContext context, WidgetRef ref, TodoItem item) as
 Future<void> addQuestSteps(BuildContext context, WidgetRef ref, Quest parent,
     {bool children = false}) async {
   final quests = ref.read(questListProvider.notifier);
-  final todos = ref.read(todoListProvider.notifier);
   final count = await showDialog<int>(
     context: context,
     barrierDismissible: false,
@@ -74,15 +72,8 @@ Future<void> addQuestSteps(BuildContext context, WidgetRef ref, Quest parent,
         if (children) {
           await quests.createChildren(parent.id, titles, onSaved: saved);
         } else {
-          final now = DateTime.now();
-          final id = AppPaths.newId();
-          await todos.saveItem(TodoItem(id: id, title: titles.single, createdAt: now, updatedAt: now));
-          try {
-            await quests.linkTodo(parent.id, id);
-            saved();
-          } catch (_) {
-            throw const FormatException('待办已保存，关联失败。请在详情中关联已有待办。');
-          }
+          await quests.createLinkedTodo(parent.id, titles.single);
+          saved();
         }
       }),
   );
@@ -124,15 +115,10 @@ class _AddStepsState extends State<_AddSteps> {
     final before = _count;
     try {
       await widget.save(lines, () => _count++);
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      if (e is FormatException && e.message.startsWith('待办已保存')) {
-        _text.clear();
-        _error = e.message;
-      } else {
-        _text.text = lines.skip(_count - before).join('\n');
-        _error = '保存失败，已保留未保存的内容';
-      }
+      _text.text = lines.skip(_count - before).join('\n');
+      _error = widget.children ? '保存失败，已保留未保存的内容' : '保存未确认，可用原名称重试';
       setState(() => _saving = false);
       return;
     }

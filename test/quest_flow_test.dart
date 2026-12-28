@@ -204,6 +204,21 @@ void main() {
     expect((await read('p')).todoIds, [original.id]);
   });
 
+  test('中断在待办落盘前只撤销本次预留，正常同名创建不合并', () async {
+    const missing = '20261228000000-00001';
+    await store.write('quest/quests/p.json', {
+      ...root.copyWith(todoIds: ['existing',missing]).toJson(),
+      'pendingTodoId': missing,
+    });
+    await scope.read(questListProvider.future);
+    expect((await read('p')).todoIds, ['existing']);
+    final n = scope.read(questListProvider.notifier);
+    await n.createLinkedTodo('p','复习');
+    await n.createLinkedTodo('p','复习');
+    expect((await read('p')).todoIds.toSet(),hasLength(3));
+    expect(await scope.read(todoListProvider.future),hasLength(2));
+  });
+
   testWidgets('主任务可直接勾选，撤销恢复暂停状态', (tester) async {
     await store.write('quest/quests/p.json', root.copyWith(status: QuestStatus.paused).toJson());
     await open(tester);
