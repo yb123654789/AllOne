@@ -12,9 +12,14 @@ import 'package:allone/features/todo/todo_repository.dart';
 import 'support/mem_store.dart';
 
 class _TestStore extends MemStore {
+  bool interrupt = false;
   String? failOnce;
   @override
   Future<void> write(String path, Map<String, dynamic> json) async {
+    if (interrupt && path.startsWith('quest/') && objects.keys.any((k)=>k.startsWith('todo/items/'))) {
+      interrupt = false;
+      throw StateError('模拟待办落盘后中断');
+    }
     if (failOnce != null && json['title'] == failOnce) {
       failOnce = null;
       throw StateError('模拟写入失败');
@@ -174,6 +179,29 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('step-p')));
     await tester.pumpAndSettle();
     expect((await scope.read(todoListProvider.future)).single.status, TodoStatus.done);
+  });
+
+  testWidgets('待办落盘后中断，重新打开仍关联且重试不重复', (tester) async {
+    await open(tester);
+    store.interrupt = true;
+    await tester.tap(find.text('添加下一步到待办'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '复习缓存');
+    await tester.tap(find.text('添加并关联'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    scope.dispose();
+    scope = ProviderContainer(overrides:[jsonStoreProvider.overrideWith((_) async => store)]);
+    await open(tester);
+    final original = (await scope.read(todoListProvider.future)).single;
+    expect((await read('p')).todoIds, [original.id]);
+    await tester.tap(find.byTooltip('加待办'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '复习缓存');
+    await tester.tap(find.text('添加并关联'));
+    await tester.pumpAndSettle();
+    expect((await scope.read(todoListProvider.future)).single.id, original.id);
+    expect((await read('p')).todoIds, [original.id]);
   });
 
   testWidgets('主任务可直接勾选，撤销恢复暂停状态', (tester) async {

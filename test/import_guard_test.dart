@@ -22,6 +22,23 @@ void main() {
   tearDown(() async {
     await base.delete(recursive:true);
   });
+  for (final entry in <String,Map<String,dynamic>>{
+    'quest/quests/a.json': {'id':'a','todoIds':42},
+    'todo/items/a.json': {'id':'a','children':[42]},
+  }.entries) {
+    test('异常关联或子项拒绝整包 ${entry.key}', () async {
+      await local.write(entry.key, {'id':'a','title':'原件'});
+      final before=await local.readText(entry.key);
+      await source.write(diary, {'id':'one','plainText':'覆盖'});
+      await source.write(entry.key, entry.value);
+      final zip=await BackupService.exportBackup(source:source.root);
+      await expectLater(BackupService.restoreFromZip(zip,destination:local.root),throwsFormatException);
+      expect(await local.readText(entry.key),before);
+      expect((await local.read(diary))!['plainText'],'原件');
+      expect(await Recovery(local.root).points(),isEmpty);
+      expect(await DataTree(local.root).stage.exists(),isFalse);
+    });
+  }
   test('错形日记拒绝导入，原件不变',() async {
     final before=await local.readText(diary);
     await source.writeText(diary,'[]');
