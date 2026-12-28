@@ -264,7 +264,9 @@ class BackupService {
               if (children is! List) invalid();
               for (final child in children) {
                 if (child is! Map<String, dynamic> || child['id'] is! String ||
-                    (child['id'] as String).isEmpty) invalid();
+                    (child['id'] as String).isEmpty) {
+                  invalid();
+                }
                 pending.add(child);
               }
             }
